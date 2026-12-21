@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+# personal data - never commit (repo is public)
+cache/
+output/
+work/
+data/
+knowledge/
+*.log
