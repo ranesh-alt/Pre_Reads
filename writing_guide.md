@@ -64,15 +64,25 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
 - `relevant_students` (col 24): choose 3 students from the **current student roster** (2 if only 2 genuinely fit). Match on, in order: (a) `best_fit_sector` / `sectors` vs the company's sector, (b) `best_fit_function` / `functions` vs the roles this company would hire for given the PoC's function, (c) experience band suitable for the company's stage. Prefer students with concrete numbers in `past_writeups` or `summary`. Avoid recommending a student already listed in `pitched_to_before` for this same company. Write each as:
   `<n>. <Name> (<yoe> YOE) was most recently <Title> at <Company>, <short context>. <Achievements with numbers, only as stated in past_writeups/summary>. <Optional: earlier notable employer.>`
   YOE band comes from the roster `yoe` field (e.g. "2-4"); for "0-1" or "1-2" students say so plainly. Separate students with a blank line. Never add facts that are not in that student's record, and do not mention salary.
-- `poc_questions`: exactly **5 short questions** the KAM can ask, one per line, numbered, each starting with its topic label:
+- `poc_questions`: exactly **10 questions**, numbered 1-10, one per line, each starting with its topic label, in this order (it is the flow of the call: warm-up -> context -> need -> fit -> action):
   ```
-  1. Rapport: <one question from the PoC's own career move, post or education>
-  2. Company: <one question on the company's current stage using a dossier fact (latest round, expansion, launch, news)>
-  3. Hiring: <one question on the roles/profiles they need next; reference a hiring post if one was found>
-  4. Functional fit: <one question linking the PoC's function to the chosen functional curriculum>
-  5. Next step: <one question that moves to an action (share a JD, a live problem for students, an intro)>
+  1. Rapport: ...          (career move / turning point in their own story)
+  2. Rapport: ...          (their latest post, award, side venture or education)
+  3. Company: ...          (what a recent dossier fact - round, launch, expansion, acquisition - changes for their team)
+  4. Company: ...          (the biggest priority or bottleneck for the next 6-12 months)
+  5. Hiring: ...           (which roles/teams will grow next; reference a hiring post if one exists)
+  6. Hiring: ...           (what has made past hires in such roles succeed or struggle)
+  7. Hiring: ...           (how they evaluate candidates and who decides; timeline)
+  8. Functional fit: ...   (the recurring problems in the PoC's function, framed so the chosen curriculum is the answer)
+  9. Functional fit: ...   (what a strong first 90 days looks like for a new hire on their team)
+  10. Next step: ...       (one concrete action: share a JD, a live problem/BSL project, or an intro to the hiring manager)
   ```
-  Each question: one sentence, under 25 words, specific to this PoC/company (name the thing), open-ended, polite. Never ask for confidential data (salaries, undisclosed revenue) or personal matters.
+  What makes a question good (all are required):
+  - Open-ended ("what", "how", "which"), never yes/no; one ask per question (no "and" joining two questions).
+  - Anchored in a real fact from the profile, posts or dossier, and names it (the round, the product, the post, the previous company).
+  - The answer helps Mesa place a student: it reveals a need, a pain point, a profile preference, a decision-maker or a timeline.
+  - Under 25 words, conversational, respectful; no flattery, no jargon.
+  - Never ask for confidential data (salaries, undisclosed revenue, valuation) or personal matters.
 - `final_preread` (col 25): follow the template below. It must include the Functional Curriculum paragraph in EVERY pre-read. Do NOT put the questions in the final pre-read (they live only in `poc_questions`).
 - `summary` (col 28): six lines, separated by blank lines (when pitch_track = ai, add a seventh line at the end: `AI-First: <one sentence on AI placements and the RAG build>`):
   ```
