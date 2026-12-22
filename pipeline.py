@@ -348,7 +348,14 @@ def clean_oauth_token(raw):
     if t.upper().startswith("CLAUDE_CODE_OAUTH_TOKEN="):
         t = t.split("=", 1)[1]
     t = re.sub(r"\s+", "", t).strip("\"'`")
-    return t
+    m = re.search(r"sk-ant-oat\d*-[A-Za-z0-9_\-]+", t)   # token pasted together with surrounding text
+    return m.group(0) if m else t
+
+
+KNOWN_PREFIXES = [("sk-ant-oat", "Claude setup-token (correct type)"), ("sk-ant-ort", "Claude REFRESH token (wrong one)"),
+                  ("sk-ant-api", "Anthropic API KEY"), ("sk-ant-sid", "claude.ai browser session cookie"),
+                  ("sk-ant-", "some other Anthropic credential"), ("ghp_", "GitHub token"), ("github_pat_", "GitHub token"),
+                  ("apify_api_", "Apify token"), ("eyJ", "a JWT / browser token"), ("sk-", "an OpenAI-style key")]
 
 
 def oauth_token_diagnosis():
@@ -363,7 +370,8 @@ def oauth_token_diagnosis():
     if t.startswith("sk-ant-api"):
         notes.append("this is an API KEY, not the setup-token OAuth token - run `claude setup-token` and use its sk-ant-oat... output")
     elif not t.startswith("sk-ant-oat"):
-        notes.append("does not start with sk-ant-oat - it is not a `claude setup-token` token")
+        kind = next((name for p, name in KNOWN_PREFIXES if t.startswith(p)), "an unrecognised value")
+        notes.append(f"this looks like {kind}, not a `claude setup-token` token (those start with sk-ant-oat)")
     elif len(t) < 90:
         notes.append("looks truncated - copy the whole token")
     else:

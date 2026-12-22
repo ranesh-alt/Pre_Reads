@@ -107,3 +107,15 @@ class TestOauthToken(unittest.TestCase):
             d = pipeline.oauth_token_diagnosis()
         self.assertIn("API KEY", d)
         self.assertNotIn("SECRET", d)
+
+
+class TestOauthTokenExtract(unittest.TestCase):
+    def test_extracts_token_from_surrounding_text(self):
+        import pipeline
+        good = "sk-ant-oat01-" + "C" * 95
+        self.assertEqual(pipeline.clean_oauth_token("Your OAuth token (valid for 1 year): " + good), good)
+
+    def test_names_wrong_kind(self):
+        import pipeline
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": "ghp_" + "D" * 36}):
+            self.assertIn("GitHub token", pipeline.oauth_token_diagnosis())
