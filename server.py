@@ -1,5 +1,5 @@
 """Local web page for the pre-read generator.  Run start.bat, then open http://localhost:8770"""
-import html, os, json, threading, time, traceback, urllib.parse, uuid
+import html, os, json, re, threading, time, traceback, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -11,28 +11,51 @@ HOST = os.environ.get("HOST", "127.0.0.1")
 JOBS = {}
 LOCK = threading.Lock()   # one Claude run at a time (Max plan limits)
 
-PAGE = """<!doctype html><meta charset=utf-8><title>Mesa Pre-Read Generator</title>
-<style>
-*{box-sizing:border-box} body{font:15px/1.55 'Segoe UI',system-ui,Arial;margin:0;background:#f5f6fa;color:#1d2433}
-.wrap{max-width:900px;margin:0 auto;padding:26px 18px 60px}
-.hero{background:linear-gradient(135deg,#2f4fd8,#5b3fd1);color:#fff;border-radius:14px;padding:22px 26px;margin-bottom:16px}
-.hero h1{margin:0;font-size:26px} .hero p{margin:6px 0 0;opacity:.92}
-.card{background:#fff;border:1px solid #e3e6ee;border-radius:12px;padding:20px 22px;margin:14px 0}
-.card h2{margin:0 0 12px;font-size:17px}
-label.l{display:block;font-weight:700;font-size:13px;color:#5b6478;margin:0 0 4px}
-input,select{padding:10px 12px;border:1px solid #c9cfe0;border-radius:8px;font:15px 'Segoe UI',Arial;background:#fff}
+STATIC = Path(__file__).parent / "static"
+STATIC_TYPES = {".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".webp": "image/webp", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
+
+# Mesa brand (mesaschool.co): ink #0B1818, green #6ED190, lime #D9E38A, cream #FEFAF5, Manrope
+BRAND_HEAD = """<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<link rel=preconnect href="https://fonts.googleapis.com"><link rel=preconnect href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel=stylesheet>"""
+BRAND_CSS = """
+:root{--ink:#0B1818;--text:#333;--muted:#5C6C68;--muted2:#888;--line:#D0D0D0;--line2:#C5C5C5;--bg:#FEFAF5;--green:#6ED190;--green-d:#1F7A4A;--lime:#D9E38A}
+*{box-sizing:border-box} body{font:15px/1.55 Manrope,'Segoe UI',system-ui,Arial,sans-serif;margin:0;background:var(--bg);color:var(--text)}
+.top{background:var(--ink);color:#fff} .top .in{max-width:920px;margin:0 auto;padding:14px 20px 24px}
+.toprow{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+.brandtxt{font-size:12px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--lime)}
+.logo{height:40px;width:auto;display:block;margin-left:auto}
+.top h1{margin:14px 0 0;font-size:30px;font-weight:800;letter-spacing:-.3px;color:#fff} .top p{margin:6px 0 0;color:rgba(255,255,255,.8)}
+.top a{color:var(--lime)}
+a{color:var(--green-d);font-weight:600;text-decoration:none} a:hover{color:var(--ink);text-decoration:underline;text-decoration-color:var(--green)}
+@media(max-width:640px){.top .in{padding:12px 14px 20px}.top h1{font-size:24px}.logo{height:32px}}
+"""
+
+PAGE = """<!doctype html><html lang=en>""" + BRAND_HEAD + """<title>Mesa Pre-Read Generator</title>
+<style>""" + BRAND_CSS + """
+.wrap{max-width:920px;margin:0 auto;padding:18px 20px 60px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin:14px 0}
+.card h2{margin:0 0 12px;font-size:17px;font-weight:800;color:var(--ink)}
+label.l{display:block;font-weight:700;font-size:12px;letter-spacing:.5px;text-transform:uppercase;color:var(--muted);margin:0 0 5px}
+input,select{padding:10px 12px;border:1px solid var(--line2);border-radius:10px;font:15px Manrope,'Segoe UI',Arial,sans-serif;background:#fff;color:var(--ink)}
+input:focus,select:focus{outline:2px solid var(--green);outline-offset:1px;border-color:var(--green)}
+input[type=checkbox]{accent-color:#3fae68;width:16px;height:16px;vertical-align:-3px;margin-right:6px}
 .url{width:100%} .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
 .grid input,.grid select{width:100%}
-.budget{display:flex;align-items:center;gap:14px;font-size:14px} .meter{flex:1;height:10px;background:#eef0f5;border-radius:6px;overflow:hidden}
-.meter span{display:block;height:100%} .opt{margin-top:12px;font-size:14px;color:#5b6478}
-button{margin-top:16px;padding:12px 22px;border-radius:9px;border:0;background:#2f4fd8;color:#fff;font:700 15px 'Segoe UI',Arial;cursor:pointer}
-button:disabled{background:#9aa3c7;cursor:wait}
-pre{background:#0f1730;color:#d7def5;padding:14px 16px;border-radius:10px;white-space:pre-wrap;min-height:46px;font:13px/1.6 Consolas,monospace;margin:0}
-table{border-collapse:collapse;width:100%} td{border-top:1px solid #eef0f5;padding:9px 6px;font-size:14px} a{color:#2f4fd8;text-decoration:none;font-weight:600}
-@media(max-width:700px){.grid{grid-template-columns:1fr 1fr}}
+.budget{display:flex;align-items:center;gap:14px;font-size:14px;color:var(--ink)} .meter{flex:1;height:10px;background:#EEE9E1;border-radius:6px;overflow:hidden}
+.meter span{display:block;height:100%} .opt{margin-top:14px;font-size:14px;color:var(--muted)} .opt label{display:block;margin:4px 0}
+button{margin-top:16px;padding:12px 24px;border-radius:999px;border:0;background:var(--green);color:var(--ink);font:800 15px Manrope,'Segoe UI',Arial,sans-serif;cursor:pointer}
+button:hover{background:#5CC481} button:disabled{background:#C5C5C5;color:#555;cursor:wait}
+pre{background:var(--ink);color:#E4F5EA;padding:14px 16px;border-radius:10px;white-space:pre-wrap;min-height:46px;font:13px/1.6 Consolas,monospace;margin:0;border-left:4px solid var(--green)}
+table{border-collapse:collapse;width:100%} td{border-top:1px solid #EEE9E1;padding:9px 6px;font-size:14px;word-break:break-word}
+tr:first-child td{border-top:0} td:last-child{text-align:right;white-space:nowrap}
+.wordtag{display:inline-block;background:var(--lime);color:var(--ink);border-radius:999px;padding:1px 10px;font-size:12px}
+@media(max-width:700px){.grid{grid-template-columns:1fr 1fr} .budget{flex-wrap:wrap}}
 </style>
+<header class=top><div class=in><div class=toprow><div class=brandtxt>KAM Pre-Read</div><img class=logo src="/static/mesa-logo.png" alt="Mesa School of Business" width=113 height=40></div>
+<h1>Mesa Pre-Read Generator</h1><p>Paste a PoC's LinkedIn link and get a pre-read in 2-4 minutes.</p>%USER%</div></header>
 <div class=wrap>
-<div class=hero><h1>Mesa Pre-Read Generator</h1><p>Paste a PoC's LinkedIn link and get a pre-read in 2-4 minutes.</p>%USER%</div>
 <div class=card><form id=f>
 <label class=l>LinkedIn profile link</label><input class=url name=url placeholder="https://www.linkedin.com/in/..." required>
 <div class=grid>
@@ -41,8 +64,8 @@ table{border-collapse:collapse;width:100%} td{border-top:1px solid #eef0f5;paddi
 <div><label class=l>Call date</label><input type=date name=date></div>
 <div><label class=l>Call time</label><input name=time placeholder="5:00 PM"></div>
 </div>
-<div class=opt><label><input type=checkbox name=alums checked> Find IIM / ISB / IIT / XLRI / FMS colleagues at the company (about $0.16 of Apify credit, once per company)</label><br>
-<label><input type=checkbox name=refresh> Refresh company research (otherwise reused for 30 days, so every PoC at a company gets the same facts)</label></div>
+<div class=opt><label><input type=checkbox name=alums checked>Find IIM / ISB / IIT / XLRI / FMS colleagues at the company (about $0.16 of Apify credit, once per company)</label>
+<label><input type=checkbox name=refresh>Refresh company research (otherwise reused for 30 days, so every PoC at a company gets the same facts)</label></div>
 <button id=go>Generate pre-read</button></form></div>
 %BUDGET%
 <div class=card><h2>Progress</h2><pre id=log>Ready.</pre></div>
@@ -53,25 +76,30 @@ f.onsubmit=async e=>{e.preventDefault();go.disabled=true;log.textContent='Starti
  if(j.error){log.textContent=j.error;go.disabled=false;return}
  const t=setInterval(async()=>{const s=await (await fetch('/job/'+j.id)).json();log.textContent=s.log.join('\\n');
   if(s.done){clearInterval(t);go.disabled=false;if(s.name)location.href='/view/'+encodeURIComponent(s.name)}},3000)}
-</script>"""
+</script></html>"""
 
 
-LOGIN_PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sign in · Mesa Pre-Reads</title>
-<style>body{font:15px 'Segoe UI',system-ui,Arial;background:#f5f6fa;margin:0;display:grid;place-items:center;min-height:100vh;color:#1d2433}
-.box{background:#fff;border:1px solid #e3e6ee;border-radius:14px;padding:28px 30px;width:340px;box-shadow:0 4px 20px rgba(20,30,60,.06)}
-h1{font-size:20px;margin:0 0 4px} p{color:#5b6478;margin:0 0 18px;font-size:14px}
-input{width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid #c9cfe0;border-radius:8px;font-size:15px;margin-bottom:12px}
-button{width:100%;padding:12px;border:0;border-radius:9px;background:#2f4fd8;color:#fff;font:700 15px 'Segoe UI',Arial;cursor:pointer}
-.err{color:#a01818;font-size:13.5px;margin-bottom:10px}</style>
-<form class=box method=post action=/login><h1>Mesa Pre-Read Generator</h1><p>Sign in with your team account.</p>%ERR%
+LOGIN_PAGE = """<!doctype html><html lang=en>""" + BRAND_HEAD + """<title>Sign in · Mesa Pre-Reads</title>
+<style>""" + BRAND_CSS + """
+body{min-height:100vh;display:flex;flex-direction:column}
+main{flex:1;display:grid;place-items:center;padding:24px 14px}
+.box{background:#fff;border:1px solid var(--line);border-radius:16px;padding:28px 30px;width:100%;max-width:360px;box-shadow:0 6px 28px rgba(11,24,24,.07);border-top:5px solid var(--green)}
+.box h1{font-size:20px;font-weight:800;margin:0 0 4px;color:var(--ink)} .box p{color:var(--muted);margin:0 0 18px;font-size:14px}
+input{width:100%;padding:11px 12px;border:1px solid var(--line2);border-radius:10px;font:15px Manrope,'Segoe UI',Arial,sans-serif;margin-bottom:12px}
+input:focus{outline:2px solid var(--green);outline-offset:1px;border-color:var(--green)}
+button{width:100%;padding:12px;border:0;border-radius:999px;background:var(--green);color:var(--ink);font:800 15px Manrope,'Segoe UI',Arial,sans-serif;cursor:pointer}
+button:hover{background:#5CC481}
+.err{color:#a01818;background:#ffe1e1;border-radius:8px;padding:7px 10px;font-size:13.5px;margin-bottom:12px}</style>
+<header class=top><div class=in style="padding-bottom:14px"><div class=toprow><div class=brandtxt>KAM Pre-Read</div><img class=logo src="/static/mesa-logo.png" alt="Mesa School of Business" width=113 height=40></div></div></header>
+<main><form class=box method=post action=/login><h1>Mesa Pre-Read Generator</h1><p>Sign in with your team account.</p>%ERR%
 <input name=email type=email placeholder="you@mesaschool.co" required autofocus><input name=password type=password placeholder="Password" required>
-<button>Sign in</button></form>"""
+<button>Sign in</button></form></main></html>"""
 
 
 def recent():
     files = sorted(pipeline.OUT.glob("*.html"), key=lambda p: p.stat().st_mtime, reverse=True)[:30]
     return "".join(f"<tr><td><a href='/view/{urllib.parse.quote(p.stem)}'>{html.escape(p.stem)}</a></td>"
-                   f"<td><a href='/file/{urllib.parse.quote(p.stem)}.docx'>Word</a></td></tr>" for p in files) or "<tr><td>None yet</td></tr>"
+                   f"<td><a class=wordtag href='/file/{urllib.parse.quote(p.stem)}.docx'>Word</a></td></tr>" for p in files) or "<tr><td>None yet</td></tr>"
 
 
 def budget_html():
@@ -81,12 +109,12 @@ def budget_html():
     if not u:
         return "<div class=card><b>Apify budget:</b> could not read usage right now.</div>"
     pct = min(100, u["used"] / b * 100) if b else 0
-    col = "#17733a" if pct < cfg["colleague_search_off_at"] * 100 else "#c77700" if pct < 100 else "#a01818"
+    col = "#3fae68" if pct < cfg["colleague_search_off_at"] * 100 else "#c77700" if pct < 100 else "#a01818"
     note = ("Colleague search is switched off automatically above "
             f"{cfg['colleague_search_off_at']:.0%}; new companies stop at 100%.")
     return (f"<div class=card><div class=budget><b>Apify this month</b><div class=meter><span style='width:{pct:.0f}%;background:{col}'></span></div>"
             f"<b style='color:{col}'>${u['used']:.2f} / ${b:g}</b></div>"
-            f"<div style='color:#5b6478;font-size:12.5px;margin-top:6px'>{note} Resets {html.escape(u['cycle_end'] or '')}.</div></div>")
+            f"<div style='color:#5C6C68;font-size:12.5px;margin-top:6px'>{note} Resets {html.escape(u['cycle_end'] or '')}.</div></div>")
 
 
 def worker(jid, form):
@@ -119,6 +147,21 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def static(self, name):
+        """Serve one file from static/. Plain file names only: no slashes, no '..', no hidden files."""
+        ok = re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,100}", name or "") and ".." not in name
+        f = (STATIC / name).resolve() if ok else None
+        if not f or f.parent != STATIC.resolve() or not f.is_file() or f.suffix.lower() not in STATIC_TYPES:
+            return self.send("Not found", "text/plain", code=404)
+        b = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", STATIC_TYPES[f.suffix.lower()])
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(b)
+
     def ip(self):
         return (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
 
@@ -144,11 +187,13 @@ class H(BaseHTTPRequestHandler):
             return self.redirect("/login", cookie="")
         if p == "/healthz":
             return self.send("ok", "text/plain")
+        if p.startswith("/static/"):
+            return self.static(p[len("/static/"):])
         if not self.user():
             return self.redirect("/login")
         if p == "/":
             u = self.user()
-            who = "" if u == "local" else f"<p style='font-size:13px;margin-top:10px'>Signed in as {html.escape(u)} · <a href='/logout' style='color:#fff'>Sign out</a></p>"
+            who = "" if u == "local" else f"<p style='font-size:13px;margin-top:10px'>Signed in as {html.escape(u)} · <a href='/logout'>Sign out</a></p>"
             return self.send(PAGE.replace("%RECENT%", recent()).replace("%BUDGET%", budget_html()).replace("%USER%", who))
         if p.startswith("/job/"):
             j = JOBS.get(p[5:], {"log": ["unknown job"], "done": True})
@@ -156,9 +201,16 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/view/"):
             f = pipeline.OUT / (Path(p[6:]).name + ".html")
             if f.exists():
-                back = ("<p style='margin:0 0 10px'><a href='/'>&larr; New pre-read</a> &nbsp;·&nbsp; "
-                        "<a href='/file/%s.docx'>Download Word</a></p>" % urllib.parse.quote(f.stem))
-                return self.send(f.read_text(encoding="utf-8").replace("<div class=wrap>", "<div class=wrap>" + back, 1))
+                q = urllib.parse.quote(f.stem)
+                page = f.read_text(encoding="utf-8")
+                nav = f"<a href='/'>&larr; New pre-read</a><a href='/file/{q}.docx'>Download Word</a>"
+                if "<nav class='nav nocopy'></nav>" in page:   # current design: links in the dark header
+                    page = page.replace("<nav class='nav nocopy'></nav>", f"<nav class='nav nocopy'>{nav}</nav>", 1)
+                    # served pages use the static logo instead of the embedded copy (smaller, cacheable)
+                    page = re.sub(r'<img class=logo src="data:image/png;base64,[^"]*"', '<img class=logo src="/static/mesa-logo.png"', page, count=1)
+                else:                                          # older saved pages
+                    page = page.replace("<div class=wrap>", f"<div class=wrap><p style='margin:0 0 10px'>{nav}</p>", 1)
+                return self.send(page)
         if p.startswith("/file/"):
             f = pipeline.OUT / Path(p[6:]).name
             if f.exists() and f.suffix in (".docx", ".xlsx", ".json"):
