@@ -33,9 +33,19 @@ def require_login():
     return os.environ.get("PREREAD_REQUIRE_LOGIN", "").strip().lower() in ("1", "true", "yes")
 
 
+def app_password():
+    """Shared team password from the APP_PASSWORD env var (Render / Docker). Empty = not used."""
+    return os.environ.get("APP_PASSWORD", "")
+
+
+def _pw_fingerprint(pw):
+    # ties sessions to the current password: changing APP_PASSWORD signs everyone out
+    return hashlib.sha256(("preread:" + pw).encode("utf-8")).hexdigest()[:16]
+
+
 def enabled():
     """True when visitors must sign in. Fails closed (see module docstring)."""
-    return require_login() or USERS.exists()
+    return bool(app_password()) or require_login() or USERS.exists()
 
 
 def _load():
@@ -112,6 +122,8 @@ def client_ip(peer, forwarded_for=None):
         loop = ipaddress.ip_address(peer).is_loopback
     except ValueError:
         loop = False
+    # TRUST_PROXY=1: behind a hosting proxy (Render) the TCP peer is the proxy, not loopback
+    loop = loop or os.environ.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
     if loop and forwarded_for:
         last = forwarded_for.split(",")[-1].strip()
         try:
@@ -140,11 +152,20 @@ def login(email, password, ip):
         return None
     email = _norm(email)
     u = _load().get(email)
+    shared = app_password()
     if isinstance(u, dict) and u.get("salt") and u.get("hash"):
         ok = hmac.compare_digest(_hash(password or "", u["salt"]), u["hash"])
+        fp = u.get("hash", "")[:16]
+    elif shared:
+        # shared-password mode: any name/email (or none) + APP_PASSWORD
+        _hash(password or "", _DUMMY_SALT)   # constant cost
+        ok = hmac.compare_digest((password or "").encode("utf-8"), shared.encode("utf-8"))
+        email = email[:80] or "team"
+        fp = "pw:" + _pw_fingerprint(shared)
     else:
         _hash(password or "", _DUMMY_SALT)   # same cost for unknown emails (no user enumeration by timing)
         ok = False
+        fp = ""
     now = time.time()
     with _lock:
         _prune(now)
@@ -152,7 +173,7 @@ def login(email, password, ip):
             _fails.setdefault(ip, []).append(now)
             return None
         tok = secrets.token_urlsafe(32)
-        _sessions[tok] = (email, now + SESSION_HOURS * 3600, u["hash"][:16])
+        _sessions[tok] = (email, now + SESSION_HOURS * 3600, fp)
         return tok
 
 
@@ -174,6 +195,13 @@ def user_for(cookie_header):
         if not s or s[1] < time.time():
             _sessions.pop(tok, None)
             return None
+    if s[2].startswith("pw:"):
+        shared = app_password()
+        if shared and hmac.compare_digest(s[2], "pw:" + _pw_fingerprint(shared)):
+            return s[0]
+        with _lock:                      # APP_PASSWORD changed or removed
+            _sessions.pop(tok, None)
+        return None
     u = _load().get(s[0])
     if not isinstance(u, dict) or not hmac.compare_digest(str(u.get("hash", ""))[:16], s[2]):
         with _lock:                      # user deleted or password reset (possibly by the CLI)

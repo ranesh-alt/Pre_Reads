@@ -7,7 +7,7 @@ import auth
 import pipeline
 
 PORT = int(os.environ.get("PORT", "8770"))
-HOST = os.environ.get("HOST", "127.0.0.1")
+HOST = os.environ.get("HOST") or ("0.0.0.0" if os.environ.get("RENDER") else "127.0.0.1")
 JOBS = {}
 MAX_PARALLEL = int(os.environ.get("PREREAD_MAX_PARALLEL", "1"))   # Claude Max plan + Apify: keep 1-2
 MAX_QUEUED = 6                                                     # waiting + running jobs, across all users
@@ -94,8 +94,17 @@ button:hover{background:#5CC481}
 .err{color:#a01818;background:#ffe1e1;border-radius:8px;padding:7px 10px;font-size:13.5px;margin-bottom:12px}</style>
 <header class=top><div class=in style="padding-bottom:14px"><div class=toprow><div class=brandtxt>KAM Pre-Read</div><img class=logo src="/static/mesa-logo.png" alt="Mesa School of Business" width=113 height=40></div></div></header>
 <main><form class=box method=post action=/login><h1>Mesa Pre-Read Generator</h1><p>Sign in with your team account.</p>%ERR%
-<input name=email type=email placeholder="you@mesaschool.co" required autofocus><input name=password type=password placeholder="Password" required>
+%EMAIL%<input name=password type=password placeholder="Password" required>
 <button>Sign in</button></form></main></html>"""
+
+EMAIL_FIELD = '<input name=email type=email placeholder="you@mesaschool.co" required autofocus>'
+NAME_FIELD = '<input name=email type=text maxlength=80 placeholder="Your name (optional)" autofocus>'
+
+
+def login_page(err=""):
+    # shared-password mode (APP_PASSWORD) only needs the password; the name is just for the job log
+    field = NAME_FIELD if auth.app_password() and not auth.list_users() else EMAIL_FIELD
+    return LOGIN_PAGE.replace("%EMAIL%", field).replace("%ERR%", err)
 
 
 def recent():
@@ -196,7 +205,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = urllib.parse.unquote(self.path.split("?")[0])
         if p == "/login":
-            return self.send(LOGIN_PAGE.replace("%ERR%", ""))
+            return self.send(login_page(""))
         if p == "/logout":
             auth.logout(self.headers.get("Cookie"))
             return self.redirect("/login", cookie="")
@@ -256,10 +265,10 @@ class H(BaseHTTPRequestHandler):
         form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode("utf-8", "replace")))
         if self.path == "/login":
             if auth.throttled(self.ip()):
-                return self.send(LOGIN_PAGE.replace("%ERR%", "<div class=err>Too many attempts. Try again in 15 minutes.</div>"), code=429)
+                return self.send(login_page("<div class=err>Too many attempts. Try again in 15 minutes.</div>"), code=429)
             tok = auth.login(form.get("email"), form.get("password"), self.ip())
             if not tok:
-                return self.send(LOGIN_PAGE.replace("%ERR%", "<div class=err>Wrong email or password.</div>"), code=401)
+                return self.send(login_page("<div class=err>Wrong email or password.</div>"), code=401)
             return self.redirect("/", cookie=tok)
         if self.path != "/run":
             return self.send("Not found", code=404)
@@ -301,6 +310,8 @@ if __name__ == "__main__":
             print("usage: server.py [adduser EMAIL | deluser EMAIL | users]")
         sys.exit(0)
     if HOST not in ("127.0.0.1", "localhost") and not auth.enabled():
-        sys.exit("Refusing to listen on a public address without users. Run: python server.py adduser you@mesaschool.co")
-    print(f"Mesa Pre-Read Generator on http://{HOST}:{PORT}  (login {'ON' if auth.enabled() else 'OFF, localhost only'})")
+        sys.exit("Refusing to listen on a public address without a login. Set APP_PASSWORD (or run: python server.py adduser you@mesaschool.co)")
+    import bootstrap
+    bootstrap.prepare()
+    print(f"Mesa Pre-Read Generator on http://{HOST}:{PORT}  (login {'ON' if auth.enabled() else 'OFF, localhost only'})", flush=True)
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

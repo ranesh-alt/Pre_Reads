@@ -14,3 +14,10 @@ secrets/
 *.key
 users.json
 *.tmp
+
+# hosting secrets / bundles - never commit
+knowledge.tgz.b64
+*.b64
+.env.*
+credentials*.json
+*token*.txt

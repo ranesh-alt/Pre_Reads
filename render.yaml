@@ -1,0 +1,19 @@
+# Render Blueprint (optional): New -> Blueprint -> pick this repo. Secrets are prompted for (sync: false),
+# never stored here.
+services:
+  - type: web
+    name: preread
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: APP_PASSWORD
+        sync: false
+      - key: CLAUDE_CODE_OAUTH_TOKEN
+        sync: false
+      - key: APIFY_TOKEN
+        sync: false
+    # The knowledge base is added as a Secret File named knowledge.tgz.b64 (Environment -> Secret Files).

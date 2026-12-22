@@ -35,10 +35,20 @@ def settings():
     return s
 
 
+def apify_token():
+    """APIFY_TOKEN env var (Render/Docker) first, else the local token file (never committed)."""
+    tok = os.environ.get("APIFY_TOKEN", "").strip()
+    if tok:
+        return tok
+    if TOKEN_FILE.exists():
+        return TOKEN_FILE.read_text().strip()
+    raise RuntimeError("Apify token missing: set the APIFY_TOKEN environment variable.")
+
+
 def apify_usage():
     """This month's Apify spend in USD (None if the API can't be reached)."""
     try:
-        tok = TOKEN_FILE.read_text().strip()
+        tok = apify_token()
         d = json.load(urllib.request.urlopen(urllib.request.Request(
             "https://api.apify.com/v2/users/me/limits", headers={"Authorization": "Bearer " + tok}), timeout=20))["data"]
         return {"used": round(float(d["current"]["monthlyUsageUsd"]), 2),
@@ -95,7 +105,7 @@ def apify(actor, inp, ttl_days, log, timeout=300):
     if f.exists() and time.time() - f.stat().st_mtime < ttl_days * 86400:
         log(f"  {actor.split('~')[-1]}: cached")
         return json.loads(f.read_text(encoding="utf-8"))
-    tok = TOKEN_FILE.read_text().strip()
+    tok = apify_token()
     url = f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items?timeout={timeout}"
     req = urllib.request.Request(url, data=json.dumps(inp).encode(),
                                  headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
