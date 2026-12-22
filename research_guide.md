@@ -25,6 +25,16 @@ For revenue, prefer Entrackr/Inc42 articles that cite RoC (Registrar of Companie
 - `quote` must be copied **verbatim** from the page (one or two sentences, max 300 characters), and it must contain the number or name in `value`. A script will open `source_url` and check the quote is really there; facts that fail are deleted.
 - Use the direct article URL, not a search page or homepage.
 - If two sources disagree, add BOTH as separate facts. Do not average or pick silently.
+
+## Money rules (code normalises and compares these)
+- Put the amount in `value` exactly as the source states it, with its currency and unit: `₹481 Cr`, `Rs 175 crore`, `$30.5 million`. Never convert currencies yourself and never put two different amounts in one `value`.
+- If the source gives both currencies ("₹100 Cr (around $10.7 Mn)"), you may keep that pair as written, but the ₹ figure comes first.
+- For Indian companies, look for the ₹ figure first (Inc42, Entrackr and ET report rounds in ₹ Cr; MCA filings via Tofler give allotment amounts). Use a $ figure only when no ₹ figure exists.
+- `total_funding` is the cumulative total **as stated by the source** ("taking its total funding to ₹481 Cr"). Do not add rounds up yourself, and do not record "raised before this round" amounts as `total_funding` (put them in `notes`).
+- `revenue` values must include the financial year (`₹532 Cr (FY26)`), and `revenue_fy` must be filled. Prefer the latest FY; also add the previous FY as a separate fact when it is reported.
+- `valuation` must say pre-money or post-money when the source says so, and which round it refers to.
+- Fill `published` (YYYY-MM-DD) for every news source; code uses it to prefer newer figures.
+- Code flags any two sources for the same figure that differ by more than 15% (after converting $ at a fixed rate). Expect it to, and record both sources rather than choosing one.
 - If you cannot find a field after a reasonable search, add it to `not_found`. Do not guess.
 - Do 6-12 searches. Open the pages you cite.
 

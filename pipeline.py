@@ -10,6 +10,7 @@ import argparse, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys,
 from pathlib import Path
 
 import verify
+import facts  # [facts.py hook] deterministic YOE / post age / funding + QA checks
 
 HERE = Path(__file__).parent
 KB = HERE / "knowledge"
@@ -344,6 +345,7 @@ def quality_checks(row, out):
             issues.append(f"Student '{m}' is not in the knowledge base - check")
     if "₹" in row["funding"] + row["founders"] and "$" in row["funding"] + row["founders"]:
         issues.append("Funding appears in both $ and ₹ - confirm they agree")
+    issues += facts.qa_checks(row, out)  # [facts.py hook] YOE, post age, funding, questions, style (uses out["fixed_facts"])
     return issues
 
 
@@ -537,6 +539,7 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     if not prof_raw or not prof_raw[0].get("firstName"):
         raise RuntimeError("Apify could not read that profile (private, wrong link, or out of credit).")
     prof = compact_profile(prof_raw[0])
+    prof.pop("computed_yoe_hint", None)  # [facts.py hook] replaced by bundle["fixed_facts"]["years_of_experience"]
     posts = compact_posts(apify("harvestapi~linkedin-profile-posts", {"targetUrls": [url], "maxPosts": 8}, 7, log), slug_id)
     cur = next((e for e in prof["experience"] if not e.get("end") or e.get("end") == "Present"), prof["experience"][0] if prof["experience"] else {})
     if usage0 and usage0["used"] >= budget and not dossier_cached(cur):
@@ -556,9 +559,11 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
               "profile": prof, "recent_posts": posts,
               "premium_school_colleagues": dossier.get("colleagues", {"skipped": True}),
               "company_dossier": dossier_for_writer(dossier)}
+    bundle["fixed_facts"] = facts.fixed_facts(prof_raw[0], posts, dossier)  # [facts.py hook] also adds posts[i]["posted_ago"]
     prompt = build_prompt(bundle, basics["company"], prof["name"])
     out = run_claude(prompt, log, web=False, label="Claude: writing the pre-read (1-2 min)")
     row = assemble(basics, out)
+    out["fixed_facts"] = bundle["fixed_facts"]  # [facts.py hook] for facts.qa_checks inside quality_checks
     qa = quality_checks(row, out)
     meta = {"generated": dt.datetime.now().strftime("%d %b %Y %H:%M"), "linkedin": url,
             "gaps": out.get("gaps", []), "checks": dossier.get("sanity", []) + out.get("checks", []),
