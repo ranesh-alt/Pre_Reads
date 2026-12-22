@@ -10,22 +10,37 @@ JOBS = {}
 LOCK = threading.Lock()   # one Claude run at a time (Max plan limits)
 
 PAGE = """<!doctype html><meta charset=utf-8><title>Mesa Pre-Read Generator</title>
-<style>body{font:15px/1.5 Segoe UI,Arial;max-width:900px;margin:30px auto;padding:0 16px;color:#222}
-input,select{padding:8px;border:1px solid #bbc;border-radius:6px;font-size:14px}
-.url{width:100%;box-sizing:border-box} .row{display:flex;gap:10px;margin:10px 0;flex-wrap:wrap}
-button{padding:10px 18px;border-radius:6px;border:0;background:#2f4fd8;color:#fff;font-size:15px;cursor:pointer}
-button:disabled{background:#99a} pre{background:#f4f5f8;padding:12px;border-radius:6px;white-space:pre-wrap;min-height:40px}
-table{border-collapse:collapse;width:100%} td{border-bottom:1px solid #eee;padding:6px} a{color:#2f4fd8}</style>
-<h1>Mesa Pre-Read Generator</h1>
-<p>Paste the PoC's LinkedIn link. Takes 4-8 minutes. Uses Apify (about $0.03-0.20 per pre-read from the free $5/month) and Claude Code on the Max plan.</p>
-<form id=f><input class=url name=url placeholder="https://www.linkedin.com/in/..." required>
-<div class=row><select name=kam><option value="">KAM</option><option>VJ</option><option>Vinay</option><option>Aditi</option><option>Firdose</option><option>Apoorva</option></select>
-<select name=pronoun title="Pronoun used in the write-up"><option value="">Pronoun</option><option value="she">She</option><option value="he">He</option></select>
-<input type=date name=date title="Call date"><input name=time placeholder="Call time e.g. 5:00 PM" size=16>
-<label><input type=checkbox name=alums checked> Search premium-school colleagues (+$0.16)</label></div>
-<button id=go>Generate pre-read</button></form>
-<pre id=log>Ready.</pre>
-<h2>Recent pre-reads</h2><table>%RECENT%</table>
+<style>
+*{box-sizing:border-box} body{font:15px/1.55 'Segoe UI',system-ui,Arial;margin:0;background:#f5f6fa;color:#1d2433}
+.wrap{max-width:900px;margin:0 auto;padding:26px 18px 60px}
+.hero{background:linear-gradient(135deg,#2f4fd8,#5b3fd1);color:#fff;border-radius:14px;padding:22px 26px;margin-bottom:16px}
+.hero h1{margin:0;font-size:26px} .hero p{margin:6px 0 0;opacity:.92}
+.card{background:#fff;border:1px solid #e3e6ee;border-radius:12px;padding:20px 22px;margin:14px 0}
+.card h2{margin:0 0 12px;font-size:17px}
+label.l{display:block;font-weight:700;font-size:13px;color:#5b6478;margin:0 0 4px}
+input,select{padding:10px 12px;border:1px solid #c9cfe0;border-radius:8px;font:15px 'Segoe UI',Arial;background:#fff}
+.url{width:100%} .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.grid input,.grid select{width:100%} .opt{margin-top:12px;font-size:14px;color:#5b6478}
+button{margin-top:16px;padding:12px 22px;border-radius:9px;border:0;background:#2f4fd8;color:#fff;font:700 15px 'Segoe UI',Arial;cursor:pointer}
+button:disabled{background:#9aa3c7;cursor:wait}
+pre{background:#0f1730;color:#d7def5;padding:14px 16px;border-radius:10px;white-space:pre-wrap;min-height:46px;font:13px/1.6 Consolas,monospace;margin:0}
+table{border-collapse:collapse;width:100%} td{border-top:1px solid #eef0f5;padding:9px 6px;font-size:14px} a{color:#2f4fd8;text-decoration:none;font-weight:600}
+@media(max-width:700px){.grid{grid-template-columns:1fr 1fr}}
+</style>
+<div class=wrap>
+<div class=hero><h1>Mesa Pre-Read Generator</h1><p>Paste a PoC's LinkedIn link and get a pre-read in 2-4 minutes.</p></div>
+<div class=card><form id=f>
+<label class=l>LinkedIn profile link</label><input class=url name=url placeholder="https://www.linkedin.com/in/..." required>
+<div class=grid>
+<div><label class=l>KAM</label><select name=kam><option value="">Select</option><option>VJ</option><option>Vinay</option><option>Aditi</option><option>Firdose</option><option>Apoorva</option></select></div>
+<div><label class=l>Pronoun</label><select name=pronoun><option value="">Select</option><option value="she">She</option><option value="he">He</option></select></div>
+<div><label class=l>Call date</label><input type=date name=date></div>
+<div><label class=l>Call time</label><input name=time placeholder="5:00 PM"></div>
+</div>
+<div class=opt><label><input type=checkbox name=alums checked> Find IIM / ISB / IIT / XLRI / FMS colleagues at the company (about $0.16 of Apify credit)</label></div>
+<button id=go>Generate pre-read</button></form></div>
+<div class=card><h2>Progress</h2><pre id=log>Ready.</pre></div>
+<div class=card><h2>Recent pre-reads</h2><table>%RECENT%</table></div></div>
 <script>
 f.onsubmit=async e=>{e.preventDefault();go.disabled=true;log.textContent='Starting...';
  const r=await fetch('/run',{method:'POST',body:new URLSearchParams(new FormData(f))});const j=await r.json();
@@ -79,8 +94,9 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/view/"):
             f = pipeline.OUT / (Path(p[6:]).name + ".html")
             if f.exists():
-                back = "<p><a href='/'>&larr; New pre-read</a> · <a href='/file/%s.docx'>Download Word</a></p>" % urllib.parse.quote(f.stem)
-                return self.send(back + f.read_text(encoding="utf-8"))
+                back = ("<p style='margin:0 0 10px'><a href='/'>&larr; New pre-read</a> &nbsp;·&nbsp; "
+                        "<a href='/file/%s.docx'>Download Word</a></p>" % urllib.parse.quote(f.stem))
+                return self.send(f.read_text(encoding="utf-8").replace("<div class=wrap>", "<div class=wrap>" + back, 1))
         if p.startswith("/file/"):
             f = pipeline.OUT / Path(p[6:]).name
             if f.exists() and f.suffix in (".docx", ".xlsx", ".json"):

@@ -1,0 +1,331 @@
+"""Formatting for pre-read outputs (web page + Word). No network, no LLM.
+
+  python render.py            re-render every output/*.json with the current design
+"""
+import html as H
+import json, re, sys
+from pathlib import Path
+
+HEADINGS = {"Why is this relevant?", "What can we discuss during the call?", "Relevant students:",
+            "Relevant students", "Education:"}
+LABEL = re.compile(r"^((?:\d+[\.\)]\s*)?[A-Z][A-Za-z0-9'’.&/\- ()]{1,45}:)(?=\s|$)")
+STUDENT = re.compile(r"^(\d+[\.\)])\s*([A-Z][A-Za-z.'’]+(?:\s[A-Z][A-Za-z.'’]+){0,3}\s*\([^)]*YOE[^)]*\))")
+COHORT = re.compile(r"^(C\d\s*->)")
+MONEY = re.compile(r"(₹\s?[\d,.]+\s?(?:Cr|L|lakh|K|M|B|crore)?\+?|\$\s?[\d,.]+\s?(?:M|B|K|Mn|Bn|million|billion)?\+?"
+                   r"|\b\d+(?:\.\d+)?%\+?|~\d+(?:\.\d+)?\s?(?:years|YOE))")
+URL = re.compile(r"(https?://[^\s)]+)")
+
+# research columns grouped like the sheet
+GROUPS = [
+    ("Basic Details", [("chat_week", "Chat Week"), ("chat_date", "Chat Date"), ("chat_time", "Chat Time"),
+                       ("kam", "Mesa POC"), ("company", "Company"), ("poc_name", "POC Name"),
+                       ("poc_profile", "POC Designation & Previous Designation")]),
+    ("Company Relevancy", [("sector", "Sector"), ("domain", "Domain"), ("funding", "Funding"), ("revenue", "Revenue"),
+                           ("founders", "Founder Names & Background"), ("team_pedigree", "Team Pedigree")]),
+    ("Stakeholder Management", [("rapport_points", "Profile (common / unique)"), ("linkedin_behavior", "LinkedIn Post Behaviour")]),
+    ("Alum Backwards (Big Brands)", [("alum_brands", "Alum Brands"), ("alum_role_families", "Role Families"),
+                                     ("alum_backgrounds", "Alum Backgrounds")]),
+    ("Competitor Backwards (BSL)", [("bsl", "BSL Companies")]),
+    ("AI-First Pitch", [("ai_partners", "AI Hiring Partners"), ("ai_roles", "AI Roles"), ("ai_tools", "AI Tools & Skills")]),
+    ("Functional Curriculum", [("functional_curriculum", "Functional Curriculum")]),
+    ("Relevant Students", [("relevant_students", "Profiles (Name & reasoning)")]),
+]
+
+
+def segments(line):
+    """Split one line into [(text, bold)] runs."""
+    out = []
+    m = STUDENT.match(line) or COHORT.match(line)
+    if m:
+        out.append((m.group(0), True))
+        rest = line[m.end():]
+    else:
+        m = LABEL.match(line)
+        if m and not line.lower().startswith(("http", "www")):
+            out.append((m.group(1), True))
+            rest = line[m.end():]
+        else:
+            rest = line
+    pos = 0
+    for mm in MONEY.finditer(rest):
+        if mm.start() > pos:
+            out.append((rest[pos:mm.start()], False))
+        out.append((mm.group(0), True))
+        pos = mm.end()
+    if pos < len(rest):
+        out.append((rest[pos:], False))
+    return out
+
+
+def blocks(text):
+    """Yield ('heading'|'para'|'gap', line)."""
+    for line in str(text or "").split("\n"):
+        s = line.strip()
+        if not s:
+            yield ("gap", "")
+        elif s in HEADINGS:
+            yield ("heading", s.rstrip(":"))
+        else:
+            yield ("para", s)
+
+
+# ------------------------------------------------------------------ HTML
+def _html_runs(line):
+    parts = []
+    for t, b in segments(line):
+        e = URL.sub(lambda m: f"<a href='{m.group(1)}' target=_blank>{m.group(1)}</a>", H.escape(t))
+        parts.append(f"<b>{e}</b>" if b else e)
+    return "".join(parts)
+
+
+def rich_html(text, compact=False):
+    out, para = [], []
+    for kind, s in blocks(text):
+        if kind == "heading":
+            out.append(f"<h4>{H.escape(s)}</h4>")
+        elif kind == "para":
+            out.append(f"<p>{_html_runs(s)}</p>")
+    return "".join(out)
+
+
+def sheet_cell(text):
+    """Cell HTML for the Google Sheets paste (bold kept, line breaks as <br>)."""
+    lines = []
+    for line in str(text or "").split("\n"):
+        lines.append("".join(f"<b>{H.escape(t)}</b>" if b else H.escape(t) for t, b in segments(line.strip())) if line.strip() else "")
+    return "<br>".join(lines)
+
+
+CSS = """
+:root{--ink:#1d2433;--muted:#5b6478;--line:#e3e6ee;--bg:#f5f6fa;--accent:#2f4fd8;--accent-soft:#eef1fd;--warn:#fff6e0;--warn-line:#f0c36d}
+*{box-sizing:border-box} body{font:15px/1.6 'Segoe UI',system-ui,Arial;margin:0;background:var(--bg);color:var(--ink)}
+.wrap{max-width:980px;margin:0 auto;padding:22px 18px 60px}
+.hero{background:linear-gradient(135deg,#2f4fd8,#5b3fd1);color:#fff;border-radius:14px;padding:22px 26px;margin-bottom:16px}
+.hero h1{margin:0;font-size:26px;letter-spacing:.2px} .hero .sub{opacity:.92;font-size:15.5px;margin-top:2px}
+.chips{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px} .chip{background:rgba(255,255,255,.17);border-radius:999px;padding:3px 12px;font-size:13px;color:#fff;text-decoration:none}
+.bar{position:sticky;top:0;z-index:5;background:rgba(245,246,250,.95);backdrop-filter:blur(4px);padding:8px 0;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bar button,.bar a.btn{padding:8px 14px;border-radius:8px;border:1px solid #c9cfe0;background:#fff;cursor:pointer;font:600 13px 'Segoe UI',Arial;color:var(--ink);text-decoration:none}
+.bar button.primary{background:var(--accent);border-color:var(--accent);color:#fff} #msg{color:#1b7f3b;font-weight:600;font-size:13px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 22px;margin:14px 0;box-shadow:0 1px 2px rgba(20,30,60,.04)}
+.card>h2{margin:0 0 10px;font-size:18px;display:flex;align-items:center;gap:8px}
+.card>h2 .tag{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;background:var(--accent-soft);color:var(--accent);padding:2px 8px;border-radius:6px}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
+.sum div{background:var(--bg);border-radius:10px;padding:10px 14px;border-left:4px solid var(--accent)}
+.sum div b:first-child{display:block;color:var(--accent);font-size:12px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px}
+.rich p{margin:0 0 9px} .rich h4{margin:16px 0 8px;font-size:16px;color:var(--accent);border-bottom:2px solid var(--accent-soft);padding-bottom:4px}
+.rich h4:first-child{margin-top:0} .rich b{color:#111a33}
+.warn{background:var(--warn);border-color:var(--warn-line)} .warn ul{margin:6px 0 0;padding-left:20px} .warn li{margin:3px 0}
+.pill{font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;margin-right:6px}
+.pill.gap{background:#ffe1e1;color:#a01818}.pill.chk{background:#ffeccc;color:#8a5600}
+details.grp{border:1px solid var(--line);border-radius:10px;margin:10px 0;background:#fff}
+details.grp summary{cursor:pointer;padding:10px 16px;font-weight:700;background:var(--bg);border-radius:10px}
+table.rc{border-collapse:collapse;width:100%} table.rc th,table.rc td{border-top:1px solid var(--line);padding:9px 14px;vertical-align:top;text-align:left;font-size:14px}
+table.rc th{width:24%;color:var(--muted);font-weight:600} table.rc td p{margin:0 0 6px}
+ol.src{padding-left:20px;font-size:13px;word-break:break-all} a{color:var(--accent)}
+#row{position:absolute;left:-99999px}
+"""
+
+
+def page_html(row, meta, back_link=""):
+    e = H.escape
+    title = ""
+    first = str(row.get("poc_profile", "")).split("\n")[0]
+    if first.startswith("Current:"):
+        title = first[len("Current:"):].strip().rstrip(".")
+    chips = [f"<span class=chip>KAM: {e(row.get('kam') or '-')}</span>",
+             f"<span class=chip>Call: {e(row.get('chat_date') or '-')} {e(row.get('chat_time') or '')}</span>",
+             f"<span class=chip>Sector: {e(row.get('sector') or '-')}</span>",
+             f"<span class=chip>Pitch: {'AI-First' if meta.get('pitch_track') == 'ai' else 'Functional'}</span>"]
+    if meta.get("linkedin"):
+        chips.append(f"<a class=chip href='{e(meta['linkedin'])}' target=_blank>LinkedIn ↗</a>")
+    # summary cards
+    cards = []
+    for line in str(row.get("summary", "")).split("\n"):
+        s = line.strip()
+        if not s:
+            continue
+        m = re.match(r"^([A-Za-z\- ]{2,30}):\s*(.*)$", s)
+        if m:
+            cards.append(f"<div><b>{e(m.group(1))}</b>{_html_runs(m.group(2))}</div>")
+        else:
+            cards.append(f"<div>{_html_runs(s)}</div>")
+    warn = "".join(f"<li><span class='pill gap'>GAP</span>{e(g)}</li>" for g in meta.get("gaps", [])) + \
+           "".join(f"<li><span class='pill chk'>CHECK</span>{e(g)}</li>" for g in meta.get("checks", []) + meta.get("qa", []))
+    groups = []
+    for gname, cols in GROUPS:
+        rows_html = "".join(f"<tr><th>{e(lbl)}</th><td class=rich>{rich_html(row.get(k, ''))}</td></tr>" for k, lbl in cols)
+        groups.append(f"<details class=grp><summary>{e(gname)}</summary><table class=rc>{rows_html}</table></details>")
+    src = "".join(f"<li><a href='{e(s)}' target=_blank>{e(s)}</a></li>" for s in meta.get("sources", []))
+    from pipeline import COLS
+    cells = "".join(f"<td>{sheet_cell(row.get(k, ''))}</td>" for k in COLS)
+    return f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Pre-Read · {e(row.get('poc_name', ''))} · {e(row.get('company', ''))}</title><style>{CSS}</style>
+<div class=wrap>{back_link}
+<div class=hero><h1>{e(row.get('poc_name', ''))}</h1><div class=sub>{e(title) or e(row.get('company', ''))}</div>
+<div class=chips>{''.join(chips)}</div></div>
+<div class=bar><button class=primary onclick="copyRow()">Copy row for Google Sheets</button>
+<button onclick="copyText('fin')">Copy Final Pre-Read</button><button onclick="copyText('sumtxt')">Copy Summary</button>
+<button onclick="window.print()">Print / PDF</button><span id=msg></span></div>
+{f"<div class='card warn'><h2>⚠ Check before the call</h2><ul>{warn}</ul></div>" if warn else ""}
+<div class=card><h2>Summary <span class=tag>for the call</span></h2><div class=sum>{''.join(cards)}</div></div>
+<div class=card><h2>Final Pre-Read <span class=tag>read before</span></h2><div class=rich id=fin>{rich_html(row.get('final_preread', ''))}</div></div>
+<div class=card><h2>Research columns <span class=tag>sheet view</span></h2>{''.join(groups)}</div>
+{f"<div class=card><h2>Sources</h2><ol class=src>{src}</ol></div>" if src else ""}
+<p style="color:var(--muted);font-size:12.5px">Generated {e(meta.get('generated', ''))}{' in ' + str(meta.get('seconds')) + 's' if meta.get('seconds') else ''}.</p>
+<pre id=sumtxt style="display:none">{e(row.get('summary', ''))}</pre>
+<table id=row><tr>{cells}</tr></table></div>
+<script>
+function flash(t){{const m=document.getElementById('msg');m.textContent=t;setTimeout(()=>m.textContent='',3000)}}
+function copyRow(){{const t=document.getElementById('row');
+ navigator.clipboard.write([new ClipboardItem({{'text/html':new Blob(['<meta charset=utf-8>'+t.outerHTML],{{type:'text/html'}}),'text/plain':new Blob([t.innerText],{{type:'text/plain'}})}})])
+ .then(()=>flash('Row copied: click column A of an empty row in the Pre Reads tab and press Ctrl+V'))}}
+function copyText(id){{const el=document.getElementById(id);const txt=el.tagName==='PRE'?el.textContent:el.innerText;
+ navigator.clipboard.writeText(txt).then(()=>flash('Copied'))}}
+</script>"""
+
+
+# ------------------------------------------------------------------ Word
+def write_docx(path, row, meta):
+    from docx import Document
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt, RGBColor
+
+    ACCENT = RGBColor(0x2F, 0x4F, 0xD8)
+    MUTED = RGBColor(0x5B, 0x64, 0x78)
+
+    def shade(cell, fill):
+        pr = cell._tc.get_or_add_tcPr()
+        sh = OxmlElement("w:shd")
+        sh.set(qn("w:val"), "clear"); sh.set(qn("w:color"), "auto"); sh.set(qn("w:fill"), fill)
+        pr.append(sh)
+
+    def add_runs(p, line, size=None):
+        for t, b in segments(line):
+            r = p.add_run(t)
+            r.bold = b
+            if size:
+                r.font.size = Pt(size)
+
+    def rich(container, text, size=None, space=4, is_cell=False):
+        use_first = is_cell
+        for kind, s in blocks(text):
+            if kind == "gap":
+                continue
+            if use_first:
+                p, use_first = container.paragraphs[0], False
+            else:
+                p = container.add_paragraph()
+            p.paragraph_format.space_after = Pt(space)
+            if kind == "heading":
+                r = p.add_run(s)
+                r.bold = True
+                r.font.color.rgb = ACCENT
+                r.font.size = Pt((size or 10.5) + 1.5)
+                p.paragraph_format.space_before = Pt(8)
+            else:
+                add_runs(p, s, size)
+
+    def section(title):
+        h = d.add_heading(title, level=1)
+        for r in h.runs:
+            r.font.color.rgb = ACCENT
+            r.font.size = Pt(15)
+
+    d = Document()
+    st = d.styles["Normal"]
+    st.font.name = "Calibri"
+    st.font.size = Pt(10.5)
+    for s in d.sections:
+        s.left_margin = s.right_margin = Cm(1.9)
+        s.top_margin = s.bottom_margin = Cm(1.6)
+
+    # title block
+    t = d.add_paragraph()
+    r = t.add_run(row.get("poc_name", ""))
+    r.bold = True; r.font.size = Pt(22); r.font.color.rgb = ACCENT
+    first = str(row.get("poc_profile", "")).split("\n")[0].replace("Current:", "").strip().rstrip(".")
+    p = d.add_paragraph()
+    r = p.add_run(first or row.get("company", ""))
+    r.font.size = Pt(12); r.bold = True
+    p = d.add_paragraph()
+    for lbl, val in (("KAM", row.get("kam")), ("Call", f"{row.get('chat_date', '')} {row.get('chat_time', '')}".strip()),
+                     ("Sector", row.get("sector")), ("Pitch", "AI-First" if meta.get("pitch_track") == "ai" else "Functional")):
+        a = p.add_run(f"{lbl}: "); a.bold = True; a.font.color.rgb = MUTED
+        b = p.add_run(f"{val or '-'}    "); b.font.color.rgb = MUTED
+    if meta.get("linkedin"):
+        a = p.add_run("LinkedIn: "); a.bold = True; a.font.color.rgb = MUTED
+        p.add_run(meta["linkedin"]).font.color.rgb = MUTED
+
+    # summary as a shaded 2-col table
+    section("Summary")
+    tb = d.add_table(rows=0, cols=2)
+    tb.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tb.style = "Table Grid"
+    for line in str(row.get("summary", "")).split("\n"):
+        s = line.strip()
+        if not s:
+            continue
+        m = re.match(r"^([A-Za-z\- ]{2,30}):\s*(.*)$", s)
+        c = tb.add_row().cells
+        c[0].width, c[1].width = Cm(3.8), Cm(13.6)
+        shade(c[0], "EEF1FD")
+        c[0].paragraphs[0].add_run(m.group(1) if m else "").bold = True
+        add_runs(c[1].paragraphs[0], m.group(2) if m else s)
+
+    section("Final Pre-Read")
+    rich(d, row.get("final_preread", ""), space=5)
+
+    if meta.get("gaps") or meta.get("checks") or meta.get("qa"):
+        section("Check before the call")
+        for g in meta.get("gaps", []):
+            p = d.add_paragraph(style="List Bullet")
+            a = p.add_run("GAP  "); a.bold = True; a.font.color.rgb = RGBColor(0xA0, 0x18, 0x18)
+            p.add_run(g)
+        for g in meta.get("checks", []) + meta.get("qa", []):
+            p = d.add_paragraph(style="List Bullet")
+            a = p.add_run("CHECK  "); a.bold = True; a.font.color.rgb = RGBColor(0x8A, 0x56, 0x00)
+            p.add_run(g)
+
+    section("Research columns")
+    tb = d.add_table(rows=0, cols=2)
+    tb.style = "Table Grid"
+    for gname, cols in GROUPS:
+        c = tb.add_row().cells
+        m = c[0].merge(c[1])
+        shade(m, "2F4FD8")
+        r = m.paragraphs[0].add_run(gname.upper())
+        r.bold = True; r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF); r.font.size = Pt(10)
+        for k, lbl in cols:
+            c = tb.add_row().cells
+            c[0].width, c[1].width = Cm(4.2), Cm(13.2)
+            shade(c[0], "F5F6FA")
+            c[0].paragraphs[0].add_run(lbl).bold = True
+            rich(c[1], row.get(k, ""), size=9.5, space=2, is_cell=True)
+
+    if meta.get("sources"):
+        section("Sources")
+        for s in meta["sources"]:
+            p = d.add_paragraph(style="List Number")
+            r = p.add_run(s); r.font.size = Pt(9)
+    f = d.add_paragraph()
+    r = f.add_run(f"Generated {meta.get('generated', '')}")
+    r.italic = True; r.font.size = Pt(8.5); r.font.color.rgb = MUTED
+    d.save(path)
+
+
+def rerender_all():
+    import pipeline
+    n = 0
+    for j in sorted(pipeline.OUT.glob("*.json")):
+        d = json.loads(j.read_text(encoding="utf-8"))
+        row, meta = d["row"], d["meta"]
+        (j.with_suffix(".html")).write_text(page_html(row, meta), encoding="utf-8")
+        write_docx(j.with_suffix(".docx"), row, meta)
+        n += 1
+    print(f"re-rendered {n} pre-reads")
+
+
+if __name__ == "__main__":
+    rerender_all()

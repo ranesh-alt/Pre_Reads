@@ -328,56 +328,6 @@ def slugify(s):
     return re.sub(r"[^A-Za-z0-9]+", "_", s).strip("_")[:60]
 
 
-def write_docx(path, row, meta):
-    from docx import Document
-    from docx.shared import Pt, Cm
-    d = Document()
-    d.styles["Normal"].font.name = "Calibri"
-    d.styles["Normal"].font.size = Pt(10.5)
-    for s in d.sections:
-        s.left_margin = s.right_margin = Cm(2)
-    d.add_heading(f"Pre-Read: {row['poc_name']} ({row['company']})", 0)
-    d.add_paragraph(f"KAM: {row['kam']}   |   Call: {row['chat_date']}, {row['chat_time']}   |   Generated {meta['generated']}").runs[0].italic = True
-
-    def block(title, text):
-        d.add_heading(title, 1)
-        for para in text.split("\n"):
-            if para.strip():
-                p = d.add_paragraph()
-                m = re.match(r"^([A-Za-z' &\-]{2,40}:)(.*)$", para)
-                if m and title in ("Summary", "Final Pre-Read"):
-                    p.add_run(m.group(1)).bold = True
-                    p.add_run(m.group(2))
-                elif para.strip() in ("Why is this relevant?", "What can we discuss during the call?", "Relevant students:"):
-                    p.add_run(para).bold = True
-                else:
-                    p.add_run(para)
-
-    block("Summary", row["summary"])
-    block("Final Pre-Read", row["final_preread"])
-    if meta.get("gaps") or meta.get("checks") or meta.get("qa"):
-        d.add_heading("Check before the call", 1)
-        for g in meta.get("gaps", []):
-            d.add_paragraph("Gap: " + g, style="List Bullet")
-        for g in meta.get("checks", []) + meta.get("qa", []):
-            d.add_paragraph("Check: " + g, style="List Bullet")
-    d.add_heading("Research columns", 1)
-    t = d.add_table(rows=0, cols=2)
-    t.style = "Table Grid"
-    for k, h in zip(COLS, HEADER_ROW):
-        if k.startswith("blank") or k in ("final_preread", "summary"):
-            continue
-        c = t.add_row().cells
-        c[0].text = h or k.replace("_", " ").title()
-        c[1].text = str(row[k])
-        c[0].width, c[1].width = Cm(4), Cm(13)
-    if meta.get("sources"):
-        d.add_heading("Sources", 1)
-        for s in meta["sources"]:
-            d.add_paragraph(s, style="List Bullet")
-    d.save(path)
-
-
 def append_xlsx(path, row):
     import openpyxl
     from openpyxl.styles import Alignment, Font
@@ -396,41 +346,6 @@ def append_xlsx(path, row):
     for c in ws[ws.max_row]:
         c.alignment = Alignment(wrap_text=True, vertical="top")
     wb.save(path)
-
-
-def write_html(path, row, meta):
-    import html as H
-    esc = lambda s: H.escape(str(s)).replace("\n", "<br>")
-    cells = "".join(f"<td>{esc(row[k])}</td>" for k in COLS)
-    research = "".join(f"<tr><th>{esc(h or k)}</th><td>{esc(row[k])}</td></tr>"
-                       for k, h in zip(COLS, HEADER_ROW) if not k.startswith("blank") and k not in ("final_preread", "summary"))
-    warn = "".join(f"<li>Gap: {esc(g)}</li>" for g in meta.get("gaps", [])) + \
-           "".join(f"<li>Check: {esc(g)}</li>" for g in meta.get("checks", []) + meta.get("qa", []))
-    src = "".join(f"<li><a href='{H.escape(s)}' target=_blank>{esc(s)}</a></li>" for s in meta.get("sources", []))
-    path.write_text(f"""<!doctype html><meta charset=utf-8><title>Pre-Read: {esc(row['poc_name'])}</title>
-<style>body{{font:15px/1.5 Segoe UI,Arial;max-width:960px;margin:24px auto;padding:0 16px;color:#222}}
-.box{{background:#f6f7fb;border:1px solid #dde;border-radius:8px;padding:14px 18px;margin:12px 0}}
-.warn{{background:#fff7e6;border-color:#f0c36d}} table{{border-collapse:collapse;width:100%}}
-th,td{{border:1px solid #ddd;padding:6px 8px;vertical-align:top;text-align:left;font-size:13px}} th{{width:22%;background:#fafafa}}
-button{{padding:8px 14px;margin:4px 6px 4px 0;border-radius:6px;border:1px solid #889;background:#fff;cursor:pointer}}
-#row{{position:absolute;left:-99999px}}</style>
-<h1>{esc(row['poc_name'])} · {esc(row['company'])}</h1>
-<p><i>KAM {esc(row['kam'])} · Call {esc(row['chat_date'])}, {esc(row['chat_time'])} · generated {esc(meta['generated'])}</i></p>
-<button onclick="copyRow()">Copy row for Google Sheets</button>
-<button onclick="copyText('fin')">Copy Final Pre-Read</button><button onclick="copyText('sum')">Copy Summary</button>
-<span id=msg></span>
-{f"<div class='box warn'><b>Check before the call</b><ul>{warn}</ul></div>" if warn else ""}
-<h2>Summary</h2><div class=box id=sum>{esc(row['summary'])}</div>
-<h2>Final Pre-Read</h2><div class=box id=fin>{esc(row['final_preread'])}</div>
-<h2>Research columns</h2><table>{research}</table>
-<h2>Sources</h2><ul>{src}</ul>
-<table id=row><tr>{cells}</tr></table>
-<script>
-function flash(t){{document.getElementById('msg').textContent=t;setTimeout(()=>msg.textContent='',2500)}}
-function copyRow(){{const h=document.getElementById('row').outerHTML;
- navigator.clipboard.write([new ClipboardItem({{'text/html':new Blob([h],{{type:'text/html'}}),'text/plain':new Blob([document.getElementById('row').innerText],{{type:'text/plain'}})}})]).then(()=>flash('Row copied: click column A of an empty row in the Pre Reads tab and paste'))}}
-function copyText(id){{navigator.clipboard.writeText(document.getElementById(id).innerText).then(()=>flash('Copied'))}}
-</script>""", encoding="utf-8")
 
 
 # ----------------------------------------------------------------- main entry
@@ -484,8 +399,9 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     OUT.mkdir(exist_ok=True)
     name = f"{dt.date.today():%Y-%m-%d}_{slugify(row['company'])}_{slugify(row['poc_name'])}"
     (OUT / f"{name}.json").write_text(json.dumps({"row": row, "meta": meta, "bundle": bundle}, ensure_ascii=False, indent=1), encoding="utf-8")
-    write_docx(OUT / f"{name}.docx", row, meta)
-    write_html(OUT / f"{name}.html", row, meta)
+    import render
+    render.write_docx(OUT / f"{name}.docx", row, meta)
+    (OUT / f"{name}.html").write_text(render.page_html(row, meta), encoding="utf-8")
     try:
         append_xlsx(OUT / "Pre-Reads (auto).xlsx", row)
     except PermissionError:
