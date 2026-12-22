@@ -254,8 +254,13 @@ def build_prompt(bundle, exclude_company="", exclude_poc=""):
 
 
 def find_claude():
-    p = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
-    return str(p) if p.exists() else (shutil.which("claude.exe") or shutil.which("claude") or "claude")
+    if os.environ.get("CLAUDE_BIN"):
+        return os.environ["CLAUDE_BIN"]
+    win = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
+    if win.exists():
+        return str(win)
+    home = Path.home() / ".local" / "bin" / "claude"
+    return shutil.which("claude.exe") or shutil.which("claude") or (str(home) if home.exists() else "claude")
 
 
 def run_claude(prompt, log, schema=None, web=True, label="Claude", timeout=1200):
