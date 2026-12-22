@@ -20,7 +20,9 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Mesa Pre-Read Generator</tit
 label.l{display:block;font-weight:700;font-size:13px;color:#5b6478;margin:0 0 4px}
 input,select{padding:10px 12px;border:1px solid #c9cfe0;border-radius:8px;font:15px 'Segoe UI',Arial;background:#fff}
 .url{width:100%} .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
-.grid input,.grid select{width:100%} .opt{margin-top:12px;font-size:14px;color:#5b6478}
+.grid input,.grid select{width:100%}
+.budget{display:flex;align-items:center;gap:14px;font-size:14px} .meter{flex:1;height:10px;background:#eef0f5;border-radius:6px;overflow:hidden}
+.meter span{display:block;height:100%} .opt{margin-top:12px;font-size:14px;color:#5b6478}
 button{margin-top:16px;padding:12px 22px;border-radius:9px;border:0;background:#2f4fd8;color:#fff;font:700 15px 'Segoe UI',Arial;cursor:pointer}
 button:disabled{background:#9aa3c7;cursor:wait}
 pre{background:#0f1730;color:#d7def5;padding:14px 16px;border-radius:10px;white-space:pre-wrap;min-height:46px;font:13px/1.6 Consolas,monospace;margin:0}
@@ -40,6 +42,7 @@ table{border-collapse:collapse;width:100%} td{border-top:1px solid #eef0f5;paddi
 <div class=opt><label><input type=checkbox name=alums checked> Find IIM / ISB / IIT / XLRI / FMS colleagues at the company (about $0.16 of Apify credit, once per company)</label><br>
 <label><input type=checkbox name=refresh> Refresh company research (otherwise reused for 30 days, so every PoC at a company gets the same facts)</label></div>
 <button id=go>Generate pre-read</button></form></div>
+%BUDGET%
 <div class=card><h2>Progress</h2><pre id=log>Ready.</pre></div>
 <div class=card><h2>Recent pre-reads</h2><table>%RECENT%</table></div></div>
 <script>
@@ -55,6 +58,21 @@ def recent():
     files = sorted(pipeline.OUT.glob("*.html"), key=lambda p: p.stat().st_mtime, reverse=True)[:30]
     return "".join(f"<tr><td><a href='/view/{urllib.parse.quote(p.stem)}'>{html.escape(p.stem)}</a></td>"
                    f"<td><a href='/file/{urllib.parse.quote(p.stem)}.docx'>Word</a></td></tr>" for p in files) or "<tr><td>None yet</td></tr>"
+
+
+def budget_html():
+    u = pipeline.apify_usage()
+    cfg = pipeline.settings()
+    b = float(cfg["apify_monthly_budget_usd"])
+    if not u:
+        return "<div class=card><b>Apify budget:</b> could not read usage right now.</div>"
+    pct = min(100, u["used"] / b * 100) if b else 0
+    col = "#17733a" if pct < cfg["colleague_search_off_at"] * 100 else "#c77700" if pct < 100 else "#a01818"
+    note = ("Colleague search is switched off automatically above "
+            f"{cfg['colleague_search_off_at']:.0%}; new companies stop at 100%.")
+    return (f"<div class=card><div class=budget><b>Apify this month</b><div class=meter><span style='width:{pct:.0f}%;background:{col}'></span></div>"
+            f"<b style='color:{col}'>${u['used']:.2f} / ${b:g}</b></div>"
+            f"<div style='color:#5b6478;font-size:12.5px;margin-top:6px'>{note} Resets {html.escape(u['cycle_end'] or '')}.</div></div>")
 
 
 def worker(jid, form):
@@ -89,7 +107,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = urllib.parse.unquote(self.path)
         if p == "/":
-            return self.send(PAGE.replace("%RECENT%", recent()))
+            return self.send(PAGE.replace("%RECENT%", recent()).replace("%BUDGET%", budget_html()))
         if p.startswith("/job/"):
             j = JOBS.get(p[5:], {"log": ["unknown job"], "done": True})
             return self.send(json.dumps(j), "application/json")

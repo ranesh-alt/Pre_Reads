@@ -16,7 +16,30 @@ KB = HERE / "knowledge"
 CACHE = HERE / "cache"
 OUT = HERE / "output"
 WORK = HERE / "work"
-TOKEN_FILE = Path(r"C:\Users\Admin\secrets\apify_token.txt")
+TOKEN_FILE = Path(os.environ.get("APIFY_TOKEN_FILE", r"C:\Users\Admin\secrets\apify_token.txt"))
+SETTINGS_FILE = HERE / "settings.json"
+DEFAULT_SETTINGS = {"apify_monthly_budget_usd": 25.0,   # hard stop for NEW companies (total plan budget is $30)
+                    "colleague_search_off_at": 0.8}      # share of budget at which the colleague search is switched off
+
+
+def settings():
+    s = dict(DEFAULT_SETTINGS)
+    if SETTINGS_FILE.exists():
+        s.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+    return s
+
+
+def apify_usage():
+    """This month's Apify spend in USD (None if the API can't be reached)."""
+    try:
+        tok = TOKEN_FILE.read_text().strip()
+        d = json.load(urllib.request.urlopen(urllib.request.Request(
+            "https://api.apify.com/v2/users/me/limits", headers={"Authorization": "Bearer " + tok}), timeout=20))["data"]
+        return {"used": round(float(d["current"]["monthlyUsageUsd"]), 2),
+                "plan_limit": d.get("limits", {}).get("maxMonthlyUsageUsd"),
+                "cycle_end": (d.get("monthlyUsageCycle") or {}).get("endAt", "")[:10]}
+    except Exception:
+        return None
 
 COLS = ["chat_week", "chat_date", "chat_time", "kam", "company", "poc_name", "poc_profile",
         "sector", "domain", "funding", "revenue", "founders", "team_pedigree",
@@ -404,6 +427,16 @@ def compact_leaders(items, company_id):
     return out
 
 
+def dossier_path(cur):
+    m = re.search(r"/company/([^/?#]+)", cur.get("company_linkedin") or "")
+    return CACHE / f"dossier_{slugify(m.group(1) if m else cur.get('company', 'unknown'))}.json"
+
+
+def dossier_cached(cur):
+    f = dossier_path(cur)
+    return f.exists() and time.time() - f.stat().st_mtime < 30 * 86400
+
+
 def company_dossier(cur, log, alum_search=True, refresh=False):
     url = cur.get("company_linkedin") or ""
     m = re.search(r"/company/([^/?#]+)", url)
@@ -424,7 +457,7 @@ def company_dossier(cur, log, alum_search=True, refresh=False):
         cid = (page[0].get("id") if page else "") or ""
         try:
             lead = apify("harvestapi~linkedin-company-employees",
-                         {"profileScraperMode": "Full ($8 per 1k)", "companies": [url], "maxItems": 8,
+                         {"profileScraperMode": "Full ($8 per 1k)", "companies": [url], "maxItems": 6,
                           "jobTitles": ["Founder", "Co-Founder", "Co-founder", "CEO", "Chief Executive Officer",
                                         "Managing Director", "Chairman"]}, 30, log)
             d["leaders"] = compact_leaders(lead, cid)
@@ -479,14 +512,26 @@ def normalise_url(u):
 def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_default, pronoun="", refresh_company=False):
     url, slug_id = normalise_url(url)
     t0 = time.time()
+    cfg = settings()
+    budget = float(cfg["apify_monthly_budget_usd"])
+    usage0 = apify_usage()
+    if usage0:
+        log(f"Apify this month: ${usage0['used']:.2f} of ${budget:g} budget")
+        if usage0["used"] >= budget * float(cfg["colleague_search_off_at"]) and alum_search:
+            alum_search = False
+            log(f"  {cfg['colleague_search_off_at']:.0%} of budget used: colleague search switched off to save credit")
     log("Apify: fetching LinkedIn profile and posts...")
     prof_raw = apify("harvestapi~linkedin-profile-scraper",
                      {"profileScraperMode": "Profile details no email ($4 per 1k)", "queries": [url]}, 14, log)
     if not prof_raw or not prof_raw[0].get("firstName"):
         raise RuntimeError("Apify could not read that profile (private, wrong link, or out of credit).")
     prof = compact_profile(prof_raw[0])
-    posts = compact_posts(apify("harvestapi~linkedin-profile-posts", {"targetUrls": [url], "maxPosts": 10}, 7, log), slug_id)
+    posts = compact_posts(apify("harvestapi~linkedin-profile-posts", {"targetUrls": [url], "maxPosts": 8}, 7, log), slug_id)
     cur = next((e for e in prof["experience"] if not e.get("end") or e.get("end") == "Present"), prof["experience"][0] if prof["experience"] else {})
+    if usage0 and usage0["used"] >= budget and not dossier_cached(cur):
+        raise RuntimeError(f"Apify budget reached (${usage0['used']:.2f} of ${budget:g} this month). "
+                           f"PoCs at companies already researched still work; new companies resume on {usage0['cycle_end'] or 'the next cycle'}. "
+                           "Raise the budget in settings.json if needed.")
     dossier = company_dossier(cur, log, alum_search, refresh_company)
 
     cd = parse_date(chat_date) if chat_date else None
@@ -515,6 +560,10 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     if dropped:
         meta["checks"].append(f"{len(dropped)} researched claim(s) were dropped because their source page did not support them: "
                               + "; ".join(f"{f['field']} = {f['value']} ({f['domain']})" for f in dropped[:5]))
+    usage1 = apify_usage()
+    if usage0 and usage1:
+        meta["apify_cost_usd"] = round(usage1["used"] - usage0["used"], 3)
+        log(f"Apify cost of this pre-read: ${meta['apify_cost_usd']:.3f} (month: ${usage1['used']:.2f} of ${budget:g})")
     meta["student_links"] = render.links_in(row["relevant_students"] + "\n" + row["final_preread"])
     OUT.mkdir(exist_ok=True)
     name = f"{dt.date.today():%Y-%m-%d}_{slugify(row['company'])}_{slugify(row['poc_name'])}"
