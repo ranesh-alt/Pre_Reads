@@ -330,9 +330,14 @@ def quality_checks(row, out):
     if "Functional Curriculum:" not in row["summary"]:
         issues.append("Summary missing Functional Curriculum line")
     for h in ["Why is this relevant?", "What can we discuss during the call?", "Background:", "Alums:",
-              "Competitor:", "Functional Curriculum:", "Relevant students", "Questions to ask"]:
+              "Competitor:", "Functional Curriculum:", "Relevant students"]:
         if h not in row["final_preread"]:
             issues.append(f"Final pre-read missing section '{h}'")
+    nq = len(re.findall(r"^\s*\d[\.\)]", row.get("poc_questions", ""), re.M))
+    if not 4 <= nq <= 6:
+        issues.append(f"Expected 5 questions to ask, got {nq}")
+    if "Questions to ask" in row["final_preread"]:
+        row["final_preread"] = row["final_preread"].split("Questions to ask")[0].rstrip()
     names = {s["name"].lower() for s in kb("students.json") + kb("extra_students.json")}
     for m in re.findall(r"^\s*\d[\.\)]\s*([A-Z][A-Za-z\.']+(?:\s[A-Z][A-Za-z\.']+){0,3})\s*\(", row["relevant_students"], re.M):
         if m.lower() not in names:

@@ -64,14 +64,16 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
 - `relevant_students` (col 24): choose 3 students from the **current student roster** (2 if only 2 genuinely fit). Match on, in order: (a) `best_fit_sector` / `sectors` vs the company's sector, (b) `best_fit_function` / `functions` vs the roles this company would hire for given the PoC's function, (c) experience band suitable for the company's stage. Prefer students with concrete numbers in `past_writeups` or `summary`. Avoid recommending a student already listed in `pitched_to_before` for this same company. Write each as:
   `<n>. <Name> (<yoe> YOE) was most recently <Title> at <Company>, <short context>. <Achievements with numbers, only as stated in past_writeups/summary>. <Optional: earlier notable employer.>`
   YOE band comes from the roster `yoe` field (e.g. "2-4"); for "0-1" or "1-2" students say so plainly. Separate students with a blank line. Never add facts that are not in that student's record, and do not mention salary.
-- `poc_questions`: 8-10 questions the KAM can ask the PoC to keep the call two-way, grouped under these headings (each heading on its own line, questions numbered 1, 2, 3... continuously):
-  - `Rapport:` 2 questions drawn from the PoC's own career moves, posts or education (e.g. why they moved from X to Y, what their latest post was about).
-  - `Company & priorities:` 2 questions on the company's current stage, using dossier facts (latest round, expansion, new brands, recent news) - ask what the money/growth means for the team, never ask them to confirm private numbers.
-  - `Hiring needs:` 2-3 questions on roles, team structure, the profiles that worked or failed before, timelines and who decides. If a hiring post was found, reference it.
-  - `Functional fit:` 1-2 questions that connect the PoC's function to the chosen functional curriculum (e.g. "Which ops problems take most of your team's time today: forecasting, inventory or last-mile?"), so the KAM can bridge to how Mesa students are trained.
-  - `Next steps:` 1 question that moves to an action (share a JD, a live problem for students, an intro to the hiring manager, a BSL project).
-  Rules: every question must be specific to this PoC or company (name the thing), open-ended, one sentence, polite, and must not ask for confidential data (salaries, revenue they have not disclosed) or comment on personal matters.
-- `final_preread` (col 25): follow the template below. It must include the Functional Curriculum paragraph in EVERY pre-read, and the Questions to ask section at the end (same text as `poc_questions`).
+- `poc_questions`: exactly **5 short questions** the KAM can ask, one per line, numbered, each starting with its topic label:
+  ```
+  1. Rapport: <one question from the PoC's own career move, post or education>
+  2. Company: <one question on the company's current stage using a dossier fact (latest round, expansion, launch, news)>
+  3. Hiring: <one question on the roles/profiles they need next; reference a hiring post if one was found>
+  4. Functional fit: <one question linking the PoC's function to the chosen functional curriculum>
+  5. Next step: <one question that moves to an action (share a JD, a live problem for students, an intro)>
+  ```
+  Each question: one sentence, under 25 words, specific to this PoC/company (name the thing), open-ended, polite. Never ask for confidential data (salaries, undisclosed revenue) or personal matters.
+- `final_preread` (col 25): follow the template below. It must include the Functional Curriculum paragraph in EVERY pre-read. Do NOT put the questions in the final pre-read (they live only in `poc_questions`).
 - `summary` (col 28): six lines, separated by blank lines (when pitch_track = ai, add a seventh line at the end: `AI-First: <one sentence on AI placements and the RAG build>`):
   ```
   PoC Summary: <Name> is <Title> at <Company>, with ~<N> years across <2-4 key stints>; <premium school> alum.
@@ -121,23 +123,4 @@ We have three students who fit <Company> well.
 
 3) ...
 
-Questions to ask:
-
-Rapport:
-1. ...
-2. ...
-
-Company & priorities:
-3. ...
-4. ...
-
-Hiring needs:
-5. ...
-6. ...
-
-Functional fit:
-7. ...
-
-Next steps:
-8. ...
 ```
