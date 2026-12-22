@@ -342,6 +342,35 @@ def build_prompt(bundle, exclude_company="", exclude_poc=""):
         "LinkedIn page / leader profiles. Return the JSON object with every key filled as described."])
 
 
+def clean_oauth_token(raw):
+    """Undo common copy-paste damage: line breaks/spaces from a wrapped terminal line, quotes, a pasted 'KEY=' prefix."""
+    t = (raw or "").strip()
+    if t.upper().startswith("CLAUDE_CODE_OAUTH_TOKEN="):
+        t = t.split("=", 1)[1]
+    t = re.sub(r"\s+", "", t).strip("\"'`")
+    return t
+
+
+def oauth_token_diagnosis():
+    """Describe the token's SHAPE (never its value) so a bad paste can be spotted in the job log."""
+    raw = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    if not raw:
+        return "CLAUDE_CODE_OAUTH_TOKEN is not set."
+    t = clean_oauth_token(raw)
+    notes = [f"token length {len(t)}"]
+    if raw != raw.strip() or re.search(r"\s", raw.strip()):
+        notes.append("had spaces/line breaks (removed automatically)")
+    if t.startswith("sk-ant-api"):
+        notes.append("this is an API KEY, not the setup-token OAuth token - run `claude setup-token` and use its sk-ant-oat... output")
+    elif not t.startswith("sk-ant-oat"):
+        notes.append("does not start with sk-ant-oat - it is not a `claude setup-token` token")
+    elif len(t) < 90:
+        notes.append("looks truncated - copy the whole token")
+    else:
+        notes.append("format looks right, so the token was probably revoked or expired - run `claude setup-token` again and replace it")
+    return "Token check: " + "; ".join(notes) + "."
+
+
 def find_claude():
     if os.environ.get("CLAUDE_BIN"):
         return os.environ["CLAUDE_BIN"]
@@ -355,6 +384,8 @@ def find_claude():
 def run_claude(prompt, log, schema=None, web=True, label="Claude", timeout=1200, effort=""):
     WORK.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    if env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = clean_oauth_token(env["CLAUDE_CODE_OAUTH_TOKEN"])
     # --tools limits the built-in tools that are even loaded ("" = none for the writer, which needs no tools;
     # structured output still works). --strict-mcp-config skips the user's MCP servers and
     # --disable-slash-commands drops the skills list: together they cut the fixed system-prompt/tool overhead
@@ -373,7 +404,10 @@ def run_claude(prompt, log, schema=None, web=True, label="Claude", timeout=1200,
         raise RuntimeError("Claude Code failed: " + (r.stderr or "")[-800:])
     d = json.loads(r.stdout)
     if d.get("is_error"):
-        raise RuntimeError("Claude Code error: " + str(d.get("result"))[:800])
+        msg = str(d.get("result"))[:800]
+        if "401" in msg or "authenticat" in msg.lower():
+            msg += " | " + oauth_token_diagnosis()
+        raise RuntimeError("Claude Code error: " + msg)
     out = d.get("structured_output")
     if not out:
         m = re.search(r"\{.*\}", d.get("result") or "", re.S)

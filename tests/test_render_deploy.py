@@ -91,3 +91,19 @@ class TestBootstrap(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOauthToken(unittest.TestCase):
+    def test_clean_removes_paste_damage(self):
+        import pipeline
+        good = "sk-ant-oat01-" + "A" * 95
+        for bad in (good + "\n", "  " + good, good[:40] + "\n" + good[40:], f'"{good}"', f"CLAUDE_CODE_OAUTH_TOKEN={good}", good[:50] + " " + good[50:]):
+            self.assertEqual(pipeline.clean_oauth_token(bad), good)
+
+    def test_diagnosis_never_reveals_token(self):
+        import pipeline
+        tok = "sk-ant-api03-SECRETSECRET" + "B" * 80
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": tok}):
+            d = pipeline.oauth_token_diagnosis()
+        self.assertIn("API KEY", d)
+        self.assertNotIn("SECRET", d)
