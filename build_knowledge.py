@@ -5,7 +5,7 @@ Output: knowledge\\standard_blocks.json  - columns that are identical in every p
         knowledge\\curriculum.json       - functional-curriculum variants + who they were used for
         knowledge\\bsl.json              - BSL companies by sector and cohort
         knowledge\\students.json         - every student profile used in a past pre-read
-        knowledge\\examples.json         - 3 full rows used as writing examples
+        knowledge\\examples.json         - 5 full rows used as writing examples
 Edit knowledge\\extra_students.json / extra_bsl.json by hand to add data not in old pre-reads;
 they are merged in and never overwritten.
 
@@ -171,11 +171,12 @@ def main():
                   for v in st.values()]
     (KB / "students.json").write_text(json.dumps(merged, indent=1, ensure_ascii=False), encoding="utf-8")
 
-    # 5. writing examples: Hocco (functional, traditional), Verifast (AI pitch), RISA (recent format)
+    # 5. writing examples: Hocco (functional, F&B), Verifast (AI pitch), RISA (recent format),
+    #    Trackk (fintech / product PoC, $ funding format), Storylane (US SaaS, founder lineage in "Why is this relevant?")
     pick = []
-    for want in ["Hocco", "Verifast AI", "RISA"]:
+    for want, poc in [("Hocco", ""), ("Verifast AI", ""), ("RISA", ""), ("Trackk", "Pranay Joshi"), ("Storylane", "Shankar Ganesh")]:
         for r in rows:
-            if r["company"].strip() == want:
+            if r["company"].strip() == want and (not poc or r.get("poc_name", "").strip() == poc) and r.get("final_preread", "").strip():
                 pick.append(r)
                 break
     (KB / "examples.json").write_text(json.dumps(pick, indent=1, ensure_ascii=False), encoding="utf-8")

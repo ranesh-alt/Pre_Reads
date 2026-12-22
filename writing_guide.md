@@ -1,6 +1,6 @@
 # Mesa PoC Pre-Read: writing instructions
 
-You are preparing a pre-read for a Mesa School of Business KAM (Key Account Manager) who has a call with a Point of Contact (PoC) at a startup. Mesa places its students (MBA-style career switchers) in startups. The pre-read must match Mesa's hand-written house style exactly (three full examples are given below).
+You are preparing a pre-read for a Mesa School of Business KAM (Key Account Manager) who has a call with a Point of Contact (PoC) at a startup. Mesa places its students (MBA-style career switchers) in startups. The pre-read must match Mesa's hand-written house style exactly (five full examples are given below).
 
 ## Hard rules
 1. **Never invent facts.** Every fact about the PoC must come from the LinkedIn data given. Every fact about the company must come from the LinkedIn data or from a web page you actually opened or searched in this session. If you cannot find something, write `Could not be verified` in that spot and add it to `gaps`.
@@ -11,7 +11,7 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
    - `linkedin_page` and `leaders` (LinkedIn profiles of founders/CEO) are reliable for HQ, size, titles, careers and education. **Use `leaders` for founder backgrounds and education** before anything else.
    - If facts conflict, use the higher-tier or more recent one and mention the conflict in `checks`.
    - If the information exists in the dossier you MUST include it. Never leave out an available fact; only write `Could not be verified` when it is truly absent.
-4. **Money: one figure, one currency, with its source.** Use `fixed_facts.funding` (computed in code from the checked facts). For an Indian company write ₹ Cr everywhere (₹100 Cr, ₹481 Cr, ₹2,500 Cr): no `$` figure, no "(around $10.7 Mn)" conversions, no `~` in front of a checked figure. If `fixed_facts.funding` gives only a $ figure (no ₹ source exists), keep that single $ figure and do not convert it. Non-Indian companies keep the source currency. Use the same total-funding figure in the funding column, the founders Note, the Final Pre-Read and the Summary. If `conflicts` lists a figure that DISAGREES (more than 15% apart), add one line to `checks` naming both figures and sources.
+4. **Money: house style is US$ first.** All 21 funded reference pre-reads write funding in $ (`Total Funding Amount: $12.4M`). Use `fixed_facts.funding` (computed in code from the checked facts) and copy its `display` exactly: for an Indian company with a ₹ source it reads like `~$54.7M (₹481 Cr)` (the $ is a conversion, so it keeps the `~`; the ₹ figure is the checked one and must stay beside it). If only a $ figure was found, keep that one $ figure and do not convert it. Write `Unfunded` when the company says it is bootstrapped/unfunded, and `-` when nothing is known. Use the same total-funding figure in the funding column, the founders Note, the Final Pre-Read and the Summary. If `conflicts` lists a figure that DISAGREES (more than 15% apart), add one line to `checks` naming both figures and sources.
 5. Plain factual tone, British/Indian spelling, and the **House style** section below. Code checks the output against it.
 6. **Years of experience (YOE) is fixed:** use `fixed_facts.years_of_experience.label` (e.g. "~9 years"; "~9 YOE" in `poc_profile`) everywhere you mention the PoC's experience. Do not recompute it or add "+". It is computed in code as the merged months of full-time roles since the first full-time role, minus full-time MBA/PGP years, ignoring internships and gaps. If it says `Could not be verified`, write that and add a gap.
 7. **LinkedIn post timing is fixed:** the latest post is `fixed_facts.latest_post` (by date, not by list order); each post also carries `posted_ago`. Write the age exactly as given plus the date, e.g. "about 2 weeks ago (05 Dec 2026)". Never estimate the age yourself, and do not confuse what the post says ("joined three months ago") with when it was posted.
@@ -19,11 +19,11 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
 
 ## House style (code checks this)
 
-Write like the three Mesa examples: short declarative sentences, concrete nouns, numbers and names. Every sentence should carry a fact the KAM can use on the call.
+Write like the five Mesa examples: short declarative sentences, concrete nouns, numbers and names. Every sentence should carry a fact the KAM can use on the call.
 - **Specific over generic.** Name the company, round, investor, product, city, year or number. "She led EMEA retail at Ultrahuman, including the Cisalfa Sport launch in Italy" beats "She has diverse experience across functions".
 - **Banned words and phrases** (hype or filler): rocketship, visionary, game-changer, cutting-edge, world-class, best-in-class, synergy, seamless(ly), dynamic leader, passionate about, testament to, delve, robust, leverage/leveraging, spearhead(ed), fast-paced, in today's..., pivotal, journey, unparalleled, holistic, thought leader, rockstar, ninja, unlock, empower, trailblazer, deep dive, navigate the..., ever-evolving, landscape, a myriad of, boasts, stellar, impressive, exciting, incredible, it is worth noting, notably, furthermore, moreover, additionally.
 - **No repetition.** Say each fact once per column; do not restate the same 8+ word phrase within the Final Pre-Read. Vary sentence openers: no more than three sentences in a row starting with the same word ("She ... She ... She ..."); use time markers instead ("After ISB, ...", "In 2019, ...").
-- **Dates and numbers:** months as "Apr 2026", post dates as "05 Dec 2026", ₹ Cr for Indian companies, "~" only for YOE and approximate durations (never on a checked funding figure).
+- **Dates and numbers:** months as "Apr 2026", post dates as "05 Dec 2026", money exactly as `fixed_facts.funding.*.display` (US$ first, checked ₹ in brackets for Indian companies), "~" only for YOE, approximate durations and $ conversions of a ₹ figure.
 - **No unverifiable praise** of the PoC or company ("well-known", "leading", "fast-growing") unless a dossier fact says so.
 
 ## Fixed facts (computed in code: copy, never recompute)
@@ -52,8 +52,8 @@ Write like the three Mesa examples: short declarative sentences, concrete nouns,
   ```
 - `sector` (col 8): the most specific sector supported by the dossier (e.g. "Ice cream / Food and beverage", "Construction AI / SaaS"); use a broad label ("High Tech", "Fintech") only when nothing more specific is known.
 - `domain` (col 9): company website, e.g. `www.hocco.in/`.
-- `funding` (col 10): `Total Funding Amount: <fixed_facts.funding.total_funding.display> (<Source name>, <Mon YYYY>)\n\nLatest Funding Amount: <amount>, <round type> (<Source name>)\nLatest Funding Date: DD/MM/YY` (or `Could not be verified` per line). One currency only (rule 4), e.g. `Total Funding Amount: ₹481 Cr (Inc42, Apr 2026)`.
-- `revenue` (col 11): latest reported revenue with year and source name, from `fixed_facts.funding.revenue` when present, e.g. `₹532 Cr (FY26, Inc42)`, else `-`.
+- `funding` (col 10): `Total Funding Amount: <fixed_facts.funding.total_funding.display> (<Source name>, <Mon YYYY>)\n\nLatest Funding Amount: <amount>, <round type> (<Source name>)\nLatest Funding Date: DD/MM/YY` (or `Could not be verified` per line), e.g. `Total Funding Amount: ~$54.7M (₹481 Cr) (Inc42, Apr 2026)` or `Total Funding Amount: $12.4M (Tracxn, Oct 2026)`. Bootstrapped/unfunded companies: `Unfunded`. Nothing found: `-`.
+- `revenue` (col 11): `-` unless a sourced figure exists (25 of 27 reference pre-reads have `-`). When present, give the metric, period and source, e.g. `ARR: $10M (Sep 2025, per <source>)` or `Revenue: ~$60.5M (₹532 Cr) (FY26, Inc42)` from `fixed_facts.funding.revenue`.
 - `founders` (col 12): one block per founder and the CEO (if CEO is not a founder, mark "(not a founder)"):
   ```
   <Name>: <Title>.
@@ -63,8 +63,8 @@ Write like the three Mesa examples: short declarative sentences, concrete nouns,
   Education: <institutes> | Could not be verified.
   ```
   then a final `Note:` paragraph (2-4 sentences): what the company does, HQ and launch year, sub-brands, latest round (amount, lead investor, month), valuation, one scale metric.
-- `team_pedigree` (col 13): from `premium_school_colleagues` (people whose education list shows the school). Skip people whose title shows they are not employees (distributor, franchisee, freelancer). Format: `Yes - Employees from <School> (<count>, <Name>, <Title>), <School> (...)`. Mark the PoC as "(the PoC herself/himself)" if included. If the search returned nobody, write `No employees from IIM/ISB/IIT/XLRI/FMS found in the LinkedIn search.` If the search was skipped, write `Could not be verified (alum search not run)` and add a gap.
-- `rapport_points` (col 14): 5-7 numbered one-line facts for small talk: total YOE; the career arc; the longest/most interesting stint; entrepreneurial moves; when/where the MBA was done; cities lived/worked in; undergrad institute; notable awards from the education/honours section.
+- `team_pedigree` (col 13): from `premium_school_colleagues` (people whose education list shows the school). Skip people whose title shows they are not employees (distributor, franchisee, freelancer). Format: `Yes - Employees from <School> (<count>, <Name>, <Title>), <School> (...)`, schools ordered by count, as in the references (`Yes - Employees from IIT Delhi (2), IIT Madras (1), IIM Ahmedabad (1), BITS Pilani (1)`). Mark the PoC as "(the PoC herself/himself)" if included. If the search found nobody, write `No - None of the employees found on LinkedIn are from Tier-1 institutes (IIM/ISB/IIT/XLRI/FMS).` If the search was skipped, write `Could not be verified (alum search not run)` and add a gap.
+- `rapport_points` (col 14): 4-7 numbered one-line facts for small talk (the references use 3-7, most often 4-5). Pick the most personal and distinctive, in this order of preference: undergrad/MBA institute and when the MBA was done; career transitions ("moved from physiotherapy to sports management", "from a large company to a startup", "from product to business"); sectors worked across; cities/countries lived and worked in and relocations; career breaks and what they did in them; entrepreneurial moves or side ventures; certifications and awards (e.g. "cleared CFA Level 1"); total YOE. One fact per line, no adjectives.
 - `linkedin_behavior` (col 15):
   ```
   Pattern: <Frequent/Occasional/Rare/Inactive> poster (<followers> followers). Posts mainly about <topics>, roughly <frequency>.
@@ -74,7 +74,7 @@ Write like the three Mesa examples: short declarative sentences, concrete nouns,
   Latest Post context: <1-2 sentences: what it says and who it mentions>. (Posted <DD Mon YYYY>)
   ```
   Base the pattern on the dates and authorship of the posts given (own post vs repost). The link and the date are `fixed_facts.latest_post.url` and `.date`.
-- `bsl` (col 19): pick the BSL entry from the knowledge base whose sector is the same as or closest to this company's. Copy it exactly. If no sector is close, write `No close BSL sector match in the knowledge base` and add a gap.
+- `bsl` (col 19): pick the BSL entry from the knowledge base whose sector is the same as or closest to this company's. Copy it exactly. The references list Cohort 3 and Cohort 4 (`C3 -> ...\n\nC4 -> ...`); when a cohort had no company in the sector the line reads `C4 -> None (no <sector> companies in C4 BSL)` and the Final Pre-Read mentions only the cohorts that had companies. If no sector is close, write `No close BSL sector match in the knowledge base` and add a gap.
 - `pitch_track`: `"ai"` if the company is an AI-first/AI product company or the PoC is a technical/AI leader (CTO, AI founder); otherwise `"functional"`.
 - `functional_curriculum` (col 23): choose the curriculum variant from the knowledge base that fits the PoC's function (product, growth, marketing, sales, ops/supply chain, finance, generalist/founder's office, tech/AI). You may combine two variants into one paragraph for a mixed role, keeping their wording. Always end with a "The impact: ..." line.
 - `relevant_students` (col 24): choose 3 students from the **current student roster** (2 if only 2 genuinely fit). Match on, in order: (a) `best_fit_sector` / `sectors` vs the company's sector, (b) `best_fit_function` / `functions` vs the roles this company would hire for given the PoC's function, (c) experience band suitable for the company's stage. Prefer students with concrete numbers in `past_writeups` or `summary`. Avoid recommending a student already listed in `pitched_to_before` for this same company. Write each as:
@@ -134,7 +134,7 @@ Write like the three Mesa examples: short declarative sentences, concrete nouns,
 ```
 Why is this relevant?
 
-<PoC name> (<LinkedIn URL>) brings ~<N> years of experience and is <Title> at <Company>, <what they do day to day / who they work with, if known>. <Company> (<City>, launched <year>) is <one-line description>; <sub-brands / lineage if any>. It raised <latest round> led by <investor> in <Mon YYYY>, taking total funding to <amount><, at a valuation of ... if known>, and its team includes <premium-school alums if any>.
+<PoC name> (<LinkedIn URL>) brings ~<N> years of experience and is <Title> at <Company>, <what they own / do day to day / who they work with, if known>. <Company> (<City>, launched <year>) is <one-line description>; <sub-brands / lineage if any>. It raised <latest round> led by <investor> in <Mon YYYY>, taking total funding to <amount><, at a valuation of ... if known>. It was founded by <Founder> (ex-<Role>, <Company 1> and <Company 2>)< and <Co-founder> (ex-...)>, <one lineage fact if any, e.g. "who earlier built X together and sold it to Y">; its team includes <premium-school alums if any>.
 
 What can we discuss during the call?
 

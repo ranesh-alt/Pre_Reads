@@ -273,6 +273,16 @@ def fmt_cr(cr):
     return f"₹{cr:,.1f} Cr"
 
 
+def fmt_usd_from_cr(cr):
+    """₹ crore -> approximate US$ in the house style ($12.4M, $125K, $1.2B), marked '~' because it is a conversion."""
+    usd = cr * 1e7 / USD_INR
+    if usd >= 1e9:
+        return f"~${usd / 1e9:.1f}B"
+    if usd >= 1e6:
+        return f"~${usd / 1e6:.1f}M"
+    return f"~${usd / 1e3:,.0f}K"
+
+
 def is_indian(dossier):
     page = (dossier or {}).get("linkedin_page") or {}
     if re.search(r"\bindia\b", str(page.get("hq") or ""), re.I):
@@ -328,7 +338,8 @@ def _canonical(facts, indian, by_recency=False):
     top = sorted(support, key=lambda v: v["tier"])[0]
     fy = max((_fy(f"{v['value']}") or v["recency"][0]) for v in support) if by_recency else 0
     if top["currency"] == "INR":
-        display = fmt_cr(figure)
+        # house style (all 21 funded reference pre-reads) leads with $; keep the checked ₹ figure beside it
+        display = f"{fmt_usd_from_cr(figure)} ({fmt_cr(figure)})"
     else:   # only $ figures support this cluster: keep the source's $ figure, never invent a ₹ conversion
         display = top["amount"]
     if fy and not re.search(r"FY", display):
@@ -351,8 +362,9 @@ def normalise_funding(dossier):
     facts = (dossier or {}).get("facts") or []
     indian = is_indian(dossier)
     res = {"indian_company": indian,
-           "rule": ("Indian company: write money in ₹ Cr. Where only a $ figure was found, keep that one $ figure; never add a "
-                    "converted figure in the other currency. Use these figures exactly, with the source." if indian else
+           "rule": ("Indian company: house style leads with US$ and keeps the checked ₹ figure in brackets, exactly as "
+                    "`display` shows (e.g. '~$54.7M (₹481 Cr)'). Where only a $ figure was found, keep that one $ figure. "
+                    "Use these figures exactly, with the source." if indian else
                     "Non-Indian company: keep the source currency; use these figures exactly, with the source.")}
     for field in ("total_funding", "latest_round_amount", "valuation", "revenue"):
         c = _canonical([f for f in facts if f.get("field") == field], indian, by_recency=field in ("valuation", "revenue"))
@@ -580,16 +592,18 @@ def check_funding(row, funding):
         amts = parse_money(t)
         for i, a in enumerate(amts):
             for b in amts[i + 1:]:
-                if a["currency"] != b["currency"] and b["pos"] - a["pos"] < 45:
+                # only a figure and its bracketed conversion are the same amount: "$54.7M (₹481 Cr)" / "₹481 Cr ($54.7M)"
+                gap = t[a["pos"] + len(a["text"]):b["pos"]]
+                if a["currency"] != b["currency"] and re.fullmatch(r"\s*\(\s*(?:~|≈|approx\.?|about|around)?\s*", gap, re.I):
                     if not agree(a["crore"], b["crore"]):
                         issues.append(f"Funding: {a['text']} and {b['text']} in {c} disagree by "
                                       f"{abs(a['crore'] - b['crore']) / max(a['crore'], b['crore']):.0%} (more than 15%)")
-    # 2) Indian company: ₹ Cr only in the funding column and summary
+    # 2) Indian company with a ₹ source: a $ figure must come with the checked ₹ figure (house style "$X (₹Y Cr)")
     if indian and (funding.get("total_funding") or {}).get("currency", "INR") == "INR":
         for c in ("funding", "summary"):
-            usd = [a["text"] for a in parse_money(str(row.get(c) or "")) if a["currency"] == "USD"]
-            if usd:
-                issues.append(f"Funding: Indian company but {c} uses $ ({', '.join(usd[:3])}); give ₹ Cr only")
+            amts = parse_money(str(row.get(c) or ""))
+            if any(a["currency"] == "USD" for a in amts) and not any(a["currency"] == "INR" for a in amts):
+                issues.append(f"Funding: {c} gives only a $ conversion; keep the checked ₹ figure beside it, e.g. '~$54.7M (₹481 Cr)'")
     # 3) every total-funding mention must match the canonical figure (and each other)
     tot = funding.get("total_funding")
     mentions = []
@@ -704,7 +718,7 @@ def _selftest():
             nf = normalise_funding(json.loads(f.read_text(encoding="utf-8")))
             print(" ", name, json.dumps(nf, ensure_ascii=False)[:600])
             if "hocco" in name:
-                expect(nf["indian_company"] and nf["total_funding"]["display"] == "₹481 Cr", "Hocco total funding -> ₹481 Cr")
+                expect(nf["indian_company"] and nf["total_funding"]["display"] == "~$54.7M (₹481 Cr)", "Hocco total funding -> ~$54.7M (₹481 Cr)")
             else:
                 expect(not nf["indian_company"] and "48" in nf["total_funding"]["display"], "Attentive (US HQ) keeps $48M")
 

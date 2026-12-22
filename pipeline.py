@@ -484,8 +484,7 @@ def quality_checks(row, out):
     for m in re.findall(r"^\s*\d[\.\)]\s*([A-Z][A-Za-z\.']+(?:\s[A-Z][A-Za-z\.']+){0,3})\s*\(", row["relevant_students"], re.M):
         if m.lower() not in names:
             issues.append(f"Student '{m}' is not in the knowledge base - check")
-    if "₹" in row["funding"] + row["founders"] and "$" in row["funding"] + row["founders"]:
-        issues.append("Funding appears in both $ and ₹ - confirm they agree")
+    # (the house style writes "$X (₹Y Cr)"; facts.qa_checks verifies each $/₹ pair agrees)
     issues += facts.qa_checks(row, out)  # [facts.py hook] YOE, post age, funding, questions, style (uses out["fixed_facts"])
     return issues
 
