@@ -11,11 +11,27 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
    - `linkedin_page` and `leaders` (LinkedIn profiles of founders/CEO) are reliable for HQ, size, titles, careers and education. **Use `leaders` for founder backgrounds and education** before anything else.
    - If facts conflict, use the higher-tier or more recent one and mention the conflict in `checks`.
    - If the information exists in the dossier you MUST include it. Never leave out an available fact; only write `Could not be verified` when it is truly absent.
-4. Use Indian number style for Indian companies in prose (₹100 Cr, ₹481 Cr). The funding column can keep the source's currency, but if $ and ₹ figures disagree, say so in `checks`.
-5. Plain factual tone. No hype ("rocketship", "visionary"). British/Indian spelling as in the examples.
-6. Years of experience (YOE): count from the first full-time role to today, minus full-time MBA/PGP years (ISB, IIM etc.); ignore internships, student clubs, volunteering. Round to a whole number with "~" (e.g. ~9).
-7. LinkedIn post timing: use the post's actual date relative to today (given below), e.g. "about four weeks ago (23 Nov 2026)". Do not confuse what the post says ("joined three months ago") with when it was posted.
+4. **Money: one figure, one currency, with its source.** Use `fixed_facts.funding` (computed in code from the checked facts). For an Indian company write ₹ Cr everywhere (₹100 Cr, ₹481 Cr, ₹2,500 Cr): no `$` figure, no "(around $10.7 Mn)" conversions, no `~` in front of a checked figure. If `fixed_facts.funding` gives only a $ figure (no ₹ source exists), keep that single $ figure and do not convert it. Non-Indian companies keep the source currency. Use the same total-funding figure in the funding column, the founders Note, the Final Pre-Read and the Summary. If `conflicts` lists a figure that DISAGREES (more than 15% apart), add one line to `checks` naming both figures and sources.
+5. Plain factual tone, British/Indian spelling, and the **House style** section below. Code checks the output against it.
+6. **Years of experience (YOE) is fixed:** use `fixed_facts.years_of_experience.label` (e.g. "~9 years"; "~9 YOE" in `poc_profile`) everywhere you mention the PoC's experience. Do not recompute it or add "+". It is computed in code as the merged months of full-time roles since the first full-time role, minus full-time MBA/PGP years, ignoring internships and gaps. If it says `Could not be verified`, write that and add a gap.
+7. **LinkedIn post timing is fixed:** the latest post is `fixed_facts.latest_post` (by date, not by list order); each post also carries `posted_ago`. Write the age exactly as given plus the date, e.g. "about 2 weeks ago (05 Dec 2026)". Never estimate the age yourself, and do not confuse what the post says ("joined three months ago") with when it was posted.
 8. Pronouns: if `pronoun_to_use` is given, use it throughout (She/Her or He/His, e.g. "Her LinkedIn:"); otherwise infer she/he from the first name, the post texts and how others refer to them, and write naturally ("She did her PGP..."). Only fall back to the name if it is genuinely ambiguous. Do not list pronouns as a gap.
+
+## House style (code checks this)
+
+Write like the three Mesa examples: short declarative sentences, concrete nouns, numbers and names. Every sentence should carry a fact the KAM can use on the call.
+- **Specific over generic.** Name the company, round, investor, product, city, year or number. "She led EMEA retail at Ultrahuman, including the Cisalfa Sport launch in Italy" beats "She has diverse experience across functions".
+- **Banned words and phrases** (hype or filler): rocketship, visionary, game-changer, cutting-edge, world-class, best-in-class, synergy, seamless(ly), dynamic leader, passionate about, testament to, delve, robust, leverage/leveraging, spearhead(ed), fast-paced, in today's..., pivotal, journey, unparalleled, holistic, thought leader, rockstar, ninja, unlock, empower, trailblazer, deep dive, navigate the..., ever-evolving, landscape, a myriad of, boasts, stellar, impressive, exciting, incredible, it is worth noting, notably, furthermore, moreover, additionally.
+- **No repetition.** Say each fact once per column; do not restate the same 8+ word phrase within the Final Pre-Read. Vary sentence openers: no more than three sentences in a row starting with the same word ("She ... She ... She ..."); use time markers instead ("After ISB, ...", "In 2019, ...").
+- **Dates and numbers:** months as "Apr 2026", post dates as "05 Dec 2026", ₹ Cr for Indian companies, "~" only for YOE and approximate durations (never on a checked funding figure).
+- **No unverifiable praise** of the PoC or company ("well-known", "leading", "fast-growing") unless a dossier fact says so.
+
+## Fixed facts (computed in code: copy, never recompute)
+
+`fixed_facts` in the data bundle holds values code computed from the raw data. They override anything you would infer:
+- `years_of_experience.label` / `.short`: the PoC's YOE (rule 6). `first_full_time_role`, `education_excluded` and `gaps_not_counted` explain it; you may use them in the rapport points (e.g. "She did her PGP at ISB after ~6 years of work" only if the numbers support it).
+- `latest_post`: url, date, `ago` (rule 7).
+- `funding`: `total_funding`, `latest_round_amount`, `valuation`, `revenue`, each with `display` (the figure to write), `sources` and `conflicts` (rule 4).
 
 ## Columns to write (JSON keys)
 
@@ -36,8 +52,8 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
   ```
 - `sector` (col 8): the most specific sector supported by the dossier (e.g. "Ice cream / Food and beverage", "Construction AI / SaaS"); use a broad label ("High Tech", "Fintech") only when nothing more specific is known.
 - `domain` (col 9): company website, e.g. `www.hocco.in/`.
-- `funding` (col 10): `Total Funding Amount: ...\n\nLatest Funding Amount: ...\nLatest Funding Date: DD/MM/YY` (or `Could not be verified` per line).
-- `revenue` (col 11): latest reported revenue with year and source name, e.g. `₹530 Cr (FY26, Laffaz)`, else `-`.
+- `funding` (col 10): `Total Funding Amount: <fixed_facts.funding.total_funding.display> (<Source name>, <Mon YYYY>)\n\nLatest Funding Amount: <amount>, <round type> (<Source name>)\nLatest Funding Date: DD/MM/YY` (or `Could not be verified` per line). One currency only (rule 4), e.g. `Total Funding Amount: ₹481 Cr (Inc42, Apr 2026)`.
+- `revenue` (col 11): latest reported revenue with year and source name, from `fixed_facts.funding.revenue` when present, e.g. `₹532 Cr (FY26, Inc42)`, else `-`.
 - `founders` (col 12): one block per founder and the CEO (if CEO is not a founder, mark "(not a founder)"):
   ```
   <Name>: <Title>.
@@ -57,7 +73,7 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
 
   Latest Post context: <1-2 sentences: what it says and who it mentions>. (Posted <DD Mon YYYY>)
   ```
-  Base the pattern on the dates and authorship of the posts given (own post vs repost).
+  Base the pattern on the dates and authorship of the posts given (own post vs repost). The link and the date are `fixed_facts.latest_post.url` and `.date`.
 - `bsl` (col 19): pick the BSL entry from the knowledge base whose sector is the same as or closest to this company's. Copy it exactly. If no sector is close, write `No close BSL sector match in the knowledge base` and add a gap.
 - `pitch_track`: `"ai"` if the company is an AI-first/AI product company or the PoC is a technical/AI leader (CTO, AI founder); otherwise `"functional"`.
 - `functional_curriculum` (col 23): choose the curriculum variant from the knowledge base that fits the PoC's function (product, growth, marketing, sales, ops/supply chain, finance, generalist/founder's office, tech/AI). You may combine two variants into one paragraph for a mixed role, keeping their wording. Always end with a "The impact: ..." line.
@@ -77,12 +93,16 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
   9. Functional fit: ...   (what a strong first 90 days looks like for a new hire on their team)
   10. Next step: ...       (one concrete action: share a JD, a live problem/BSL project, or an intro to the hiring manager)
   ```
-  What makes a question good (all are required):
-  - Open-ended ("what", "how", "which"), never yes/no; one ask per question (no "and" joining two questions).
-  - Anchored in a real fact from the profile, posts or dossier, and names it (the round, the product, the post, the previous company).
+  What makes a question good (all are required; code checks the first four):
+  - Open-ended: the question itself starts with (or turns on) What / How / Which / Where / Who / When. Never start it with Is, Are, Do, Does, Did, Have, Has, Can, Could, Would, Will or Should; "Would you be open to sharing a JD?" becomes "Which JD or live problem could you share with us this month?".
+  - One ask per question: exactly one question mark, no ", and what/how/who...", no "A, B, or C?" menus.
+  - Under 25 words (count them; the topic label is not counted).
+  - Anchored in a real, named fact from the profile, posts or dossier: the round and investor, the product, the post, the previous company, the award. A question that would fit any company is not acceptable.
+  - Ten different questions: no two may share an opening or the same idea.
   - The answer helps Mesa place a student: it reveals a need, a pain point, a profile preference, a decision-maker or a timeline.
-  - Under 25 words, conversational, respectful; no flattery, no jargon.
-  - Never ask for confidential data (salaries, undisclosed revenue, valuation) or personal matters.
+  - Conversational and respectful; no flattery, no jargon. Never ask for confidential data (salaries, undisclosed revenue, valuation) or personal matters.
+  Good: `3. Company: With the ₹100 Cr Series C from Sauce.vc, which new initiatives is your team driving first?` (18 words, named fact, one ask).
+  Bad: `Would you be open to sharing a JD, and how many roles would sit in India?` (yes/no + two asks).
 - `final_preread` (col 25): follow the template below. It must include the Functional Curriculum paragraph in EVERY pre-read. Do NOT put the questions in the final pre-read (they live only in `poc_questions`).
 - `summary` (col 28): six lines, separated by blank lines (when pitch_track = ai, add a seventh line at the end: `AI-First: <one sentence on AI placements and the RAG build>`):
   ```
@@ -99,8 +119,15 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
   BSL Competitors: Our BSL students have worked with <sector> companies such as <4-6 names>.
   ```
 - `gaps`: list of strings, every field you could not fill or verify.
-- `checks`: at most 6 strings, the inconsistencies that matter most for the call (e.g. $ vs ₹ funding mismatch, conflicting dates, LinkedIn title differs from company site, very old latest post, a reported fundraise not yet closed). Skip trivia.
+- `checks`: at most 6 strings, the inconsistencies that matter most for the call (e.g. funding sources that disagree by more than 15%, conflicting dates, LinkedIn title differs from company site, very old latest post, a reported fundraise not yet closed). Skip trivia.
 - `sources`: return an empty list (the code fills sources from the checked facts).
+
+## Before you return (self-check)
+1. The YOE matches `fixed_facts.years_of_experience` in `poc_profile`, `rapport_points`, the first paragraph of the Final Pre-Read and the Summary.
+2. The latest-post link, date and age match `fixed_facts.latest_post`.
+3. Each money figure appears in one currency, and total funding is the same figure in every column.
+4. There are exactly 10 questions; each is under 25 words, has one question mark, does not start with a yes/no word, and names a fact.
+5. None of the banned words appear, and no sentence repeats an earlier one.
 
 ## Final pre-read template (col 25)
 
@@ -113,7 +140,7 @@ What can we discuss during the call?
 
 Background: <Undergrad + MBA>. <Career story in 2-4 sentences, OLDEST to NEWEST, plain language>.
 
-<Her/His> LinkedIn: <pattern in one sentence>. In <her/his> latest post, <how long ago>, <what it said>.
+<Her/His> LinkedIn: <pattern in one sentence>. In <her/his> latest post, <fixed_facts.latest_post.ago> (<fixed_facts.latest_post.date>), <what it said>.
 
 Alums: We have 300+ alums across 100+ startups and VCs, including <8-9 brands from the alum list, put sector-relevant ones in>. They work in Founder's Office, Chief of Staff, category, GTM, sales, marketing, growth and investment roles. They come from very different backgrounds: <3-5 switches from the alum backgrounds list, short form>.
 

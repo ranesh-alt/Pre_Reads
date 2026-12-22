@@ -74,14 +74,30 @@ def check(fact):
     missing = [n for n in want_nums if not re.search(r"(?<![\d.])" + re.escape(n) + r"(?![\d])", page)]
     if missing:
         return "not_found", f"numbers not on page: {', '.join(missing[:4])}"
-    best = 0.0
+    best, unit_ok = 0.0, False
+    want_unit = _unit_class(value)
     for m in re.finditer(r"(?<![\d.])" + re.escape(want_nums[0]) + r"(?![\d])", page):
         win = page[max(0, m.start() - 300): m.end() + 300]
         frac = (sum(1 for w in words if w in win) / len(words)) if words else 1.0
         best = max(best, frac)
+        # money: the unit right next to the number must match the claim (₹481 Cr is not $481 million)
+        near = page[max(0, m.start() - 12): m.end() + 14]
+        unit_ok = unit_ok or not want_unit or _unit_class(near) in (want_unit, None)
+    if best >= 0.5 and not unit_ok:
+        return "not_found", f"number found but with a different currency/unit than claimed ({want_unit})"
     if best >= 0.5:
         return "verified", f"number found with {best:.0%} of the claim's wording around it"
     return "not_found", f"number found but not next to the claim's wording ({best:.0%})"
+
+
+def _unit_class(s):
+    """'INR' / 'USD' for a money string (normalised text: ₹ -> rs), None if no money unit."""
+    s = s.lower()
+    if re.search(r"\b(rs\.?|crores?|cr|lakhs?)\b", s):
+        return "INR"
+    if re.search(r"\$|\busd\b|\b(mn|million|bn|billion)\b", s):
+        return "USD"
+    return None
 
 
 def verify_facts(facts, log=print):
@@ -105,36 +121,38 @@ def confidence(facts):
     return res
 
 
-CR = re.compile(r"(₹|rs\.?|inr|\$|usd)?\s*([\d,]+(?:\.\d+)?)\s*(cr|crore|lakh|l|mn|million|m|bn|billion|b)\b", re.I)
+def to_crore(s, usd_inr=None):
+    """Rough ₹ crore value of an amount string (for sanity checks only). Delegates to facts.parse_money."""
+    import facts
+    return facts.to_crore(s)
 
 
-def to_crore(s, usd_inr=85.0):
-    """Rough ₹ crore value of an amount string (for sanity checks only)."""
-    m = CR.search(s or "")
-    if not m:
-        return None
-    cur, num, unit = (m.group(1) or "").lower(), float(m.group(2).replace(",", "")), m.group(3).lower()
-    usd = cur in ("$", "usd") or (unit in ("mn", "million", "m", "bn", "billion", "b") and cur not in ("₹", "rs", "rs.", "inr"))
-    if unit in ("cr", "crore"):
-        v = num
-    elif unit in ("lakh", "l"):
-        v = num / 100
-    elif unit in ("bn", "billion", "b"):
-        v = num * 1000 * (usd_inr if usd else 1) / 10
-    else:  # million
-        v = num * (usd_inr if usd else 1) / 10
-    return v
+def _money(f):
+    import facts
+    a = facts.parse_money(f.get("value") or "")
+    return a[0] if a else None
 
 
-def sanity(facts):
+def sanity(facts_list):
+    """Code checks on the researched figures. Funding figures that disagree by more than 15% (also across $ and ₹,
+    converted at facts.USD_INR) are reported so the writer and the KAM see them."""
+    import facts as F
     issues = []
-    good = [f for f in facts if f["status"] in ("verified", "blocked")]
-    tot = [to_crore(f["value"]) for f in good if f.get("field") == "total_funding"]
-    last = [to_crore(f["value"]) for f in good if f.get("field") == "latest_round_amount"]
-    tot = [t for t in tot if t]
-    last = [t for t in last if t]
+    good = [f for f in facts_list if f["status"] in ("verified", "blocked")]
+    for field, label in (("total_funding", "total funding"), ("latest_round_amount", "the latest round")):
+        vals = [(f, _money(f)) for f in good if f.get("field") == field]
+        vals = [(f, a) for f, a in vals if a]
+        if len(vals) < 2:
+            continue
+        lo = min(vals, key=lambda x: x[1]["crore"])
+        hi = max(vals, key=lambda x: x[1]["crore"])
+        if not F.agree(lo[1]["crore"], hi[1]["crore"]):
+            mixed = lo[1]["currency"] != hi[1]["currency"]
+            issues.append(f"Sources disagree on {label}: {lo[0]['value']} ({lo[0].get('domain', '')}) vs {hi[0]['value']} "
+                          f"({hi[0].get('domain', '')}), ≈₹{lo[1]['crore']:,.0f} Cr vs ₹{hi[1]['crore']:,.0f} Cr"
+                          + (f" at ₹{F.USD_INR:g}/$; one may be a stale or converted figure" if mixed else ""))
+    tot = [a["crore"] for f, a in ((f, _money(f)) for f in good if f.get("field") == "total_funding") if a]
+    last = [a["crore"] for f, a in ((f, _money(f)) for f in good if f.get("field") == "latest_round_amount") if a]
     if tot and last and max(last) > max(tot) * 1.05:
         issues.append(f"Latest round (~₹{max(last):,.0f} Cr) is larger than total funding (~₹{max(tot):,.0f} Cr); check the figures")
-    if len(tot) >= 2 and max(tot) > min(tot) * 1.15:
-        issues.append(f"Sources disagree on total funding (≈₹{min(tot):,.0f} Cr to ₹{max(tot):,.0f} Cr)")
     return issues
