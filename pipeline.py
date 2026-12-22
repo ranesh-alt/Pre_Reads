@@ -59,7 +59,7 @@ HEADER_ROW = ["Chat Week", "Chat Date", "Chat Time", "Mesa POC", "Company Name",
               "AI Roles", "AI tools & skills", "", "Profile (Name & reasoning)", "", "", "", ""]
 LLM_KEYS = ["company", "poc_profile", "sector", "domain", "funding", "revenue", "founders", "team_pedigree",
             "rapport_points", "linkedin_behavior", "bsl", "pitch_track", "functional_curriculum",
-            "relevant_students", "final_preread", "summary"]
+            "relevant_students", "poc_questions", "final_preread", "summary"]
 
 PREMIUM_SCHOOLS = [
     "Indian School of Business",
@@ -327,10 +327,10 @@ def quality_checks(row, out):
     for l in labels:
         if l not in row["summary"]:
             issues.append(f"Summary missing line '{l}'")
-    if "Functional Curriculum:" not in row["summary"] and "AI-First:" not in row["summary"]:
-        issues.append("Summary missing Functional Curriculum / AI-First line")
+    if "Functional Curriculum:" not in row["summary"]:
+        issues.append("Summary missing Functional Curriculum line")
     for h in ["Why is this relevant?", "What can we discuss during the call?", "Background:", "Alums:",
-              "Competitor:", "Relevant students"]:
+              "Competitor:", "Functional Curriculum:", "Relevant students", "Questions to ask"]:
         if h not in row["final_preread"]:
             issues.append(f"Final pre-read missing section '{h}'")
     names = {s["name"].lower() for s in kb("students.json") + kb("extra_students.json")}
@@ -352,6 +352,7 @@ def assemble(basics, out):
         if k in row and k != "company":
             row[k] = out.get(k, "")
     row["company"] = out.get("company") or basics.get("company", "")
+    row["poc_questions"] = out.get("poc_questions", "")   # extra field (not a sheet column; also inside final_preread)
     return row
 
 

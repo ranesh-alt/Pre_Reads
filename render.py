@@ -7,7 +7,7 @@ import json, re, sys
 from pathlib import Path
 
 HEADINGS = {"Why is this relevant?", "What can we discuss during the call?", "Relevant students:",
-            "Relevant students", "Education:"}
+            "Relevant students", "Education:", "Questions to ask:", "Questions to ask"}
 LABEL = re.compile(r"^((?:\d+[\.\)]\s*)?[A-Z][A-Za-z0-9'’.&/\- ()]{1,45}:)(?=\s|$)")
 STUDENT = re.compile(r"^(\d+[\.\)])\s*([A-Z][A-Za-z.'’]+(?:\s[A-Z][A-Za-z.'’]+){0,3}\s*\([^)]*YOE[^)]*\))")
 COHORT = re.compile(r"^(C\d\s*->)")
@@ -169,6 +169,7 @@ table.rc th{width:24%;color:var(--muted);font-weight:600} table.rc td p{margin:0
 a.stu{color:#0a66c2;text-decoration:none;border-bottom:1px dashed #0a66c2} a.stu:hover{background:#e8f1fb}
 a.stu::after{content:'in';display:inline-block;margin-left:5px;background:#0a66c2;color:#fff;font:700 10px/14px Arial;padding:0 4px;border-radius:3px;vertical-align:2px}
 @media print{a.stu::after{display:none}}
+.qcard{border-left:5px solid #17733a} .qcard .rich p{margin:0 0 6px}
 .conf{display:inline-block;font:700 12px 'Segoe UI',Arial;padding:3px 10px;border-radius:999px;margin:0 6px 6px 0}
 table.ev{border-collapse:collapse;width:100%} table.ev td{border-top:1px solid var(--line);padding:7px 8px;font-size:13.5px;vertical-align:top}
 table.ev td:first-child{width:28px;text-align:center;font-size:15px}
@@ -252,9 +253,10 @@ def page_html(row, meta, back_link=""):
 {f"<div style='margin:-4px 0 8px'>{badges_html(meta.get('confidence'))}</div>" if meta.get('confidence') else ""}
 <div class=bar><button class=primary onclick="copyRow()">Copy row for Google Sheets</button>
 <button onclick="copyText('fin')">Copy Final Pre-Read</button><button onclick="copyText('sumtxt')">Copy Summary</button>
-<button onclick="window.print()">Print / PDF</button><span id=msg></span></div>
+<button onclick="copyText('qs')">Copy Questions</button><button onclick="window.print()">Print / PDF</button><span id=msg></span></div>
 {f"<div class='card warn'><h2>⚠ Check before the call</h2><ul>{warn}</ul></div>" if warn else ""}
 <div class=card><h2>Summary <span class=tag>for the call</span></h2><div class=sum>{''.join(cards)}</div></div>
+{f"<div class='card qcard'><h2>Questions to ask <span class=tag>during the call</span></h2><div class=rich id=qs>{rich_html(row.get('poc_questions', ''), links)}</div></div>" if row.get('poc_questions') else ""}
 <div class=card><h2>Final Pre-Read <span class=tag>read before</span></h2><div class=rich id=fin>{rich_html(row.get('final_preread', ''), links)}</div></div>
 <div class=card><h2>Research columns <span class=tag>sheet view</span></h2>{''.join(groups)}</div>
 {evidence}
@@ -391,6 +393,10 @@ def write_docx(path, row, meta):
         shade(c[0], "EEF1FD")
         c[0].paragraphs[0].add_run(m.group(1) if m else "").bold = True
         add_runs(c[1].paragraphs[0], m.group(2) if m else s)
+
+    if row.get("poc_questions"):
+        section("Questions to ask")
+        rich(d, row["poc_questions"], space=3)
 
     section("Final Pre-Read")
     rich(d, row.get("final_preread", ""), space=5)

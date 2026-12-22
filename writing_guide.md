@@ -64,8 +64,15 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
 - `relevant_students` (col 24): choose 3 students from the **current student roster** (2 if only 2 genuinely fit). Match on, in order: (a) `best_fit_sector` / `sectors` vs the company's sector, (b) `best_fit_function` / `functions` vs the roles this company would hire for given the PoC's function, (c) experience band suitable for the company's stage. Prefer students with concrete numbers in `past_writeups` or `summary`. Avoid recommending a student already listed in `pitched_to_before` for this same company. Write each as:
   `<n>. <Name> (<yoe> YOE) was most recently <Title> at <Company>, <short context>. <Achievements with numbers, only as stated in past_writeups/summary>. <Optional: earlier notable employer.>`
   YOE band comes from the roster `yoe` field (e.g. "2-4"); for "0-1" or "1-2" students say so plainly. Separate students with a blank line. Never add facts that are not in that student's record, and do not mention salary.
-- `final_preread` (col 25): follow the template below.
-- `summary` (col 28): six lines, separated by blank lines:
+- `poc_questions`: 8-10 questions the KAM can ask the PoC to keep the call two-way, grouped under these headings (each heading on its own line, questions numbered 1, 2, 3... continuously):
+  - `Rapport:` 2 questions drawn from the PoC's own career moves, posts or education (e.g. why they moved from X to Y, what their latest post was about).
+  - `Company & priorities:` 2 questions on the company's current stage, using dossier facts (latest round, expansion, new brands, recent news) - ask what the money/growth means for the team, never ask them to confirm private numbers.
+  - `Hiring needs:` 2-3 questions on roles, team structure, the profiles that worked or failed before, timelines and who decides. If a hiring post was found, reference it.
+  - `Functional fit:` 1-2 questions that connect the PoC's function to the chosen functional curriculum (e.g. "Which ops problems take most of your team's time today: forecasting, inventory or last-mile?"), so the KAM can bridge to how Mesa students are trained.
+  - `Next steps:` 1 question that moves to an action (share a JD, a live problem for students, an intro to the hiring manager, a BSL project).
+  Rules: every question must be specific to this PoC or company (name the thing), open-ended, one sentence, polite, and must not ask for confidential data (salaries, revenue they have not disclosed) or comment on personal matters.
+- `final_preread` (col 25): follow the template below. It must include the Functional Curriculum paragraph in EVERY pre-read, and the Questions to ask section at the end (same text as `poc_questions`).
+- `summary` (col 28): six lines, separated by blank lines (when pitch_track = ai, add a seventh line at the end: `AI-First: <one sentence on AI placements and the RAG build>`):
   ```
   PoC Summary: <Name> is <Title> at <Company>, with ~<N> years across <2-4 key stints>; <premium school> alum.
 
@@ -75,7 +82,7 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
 
   Mesa Outcomes: 300+ alums across 100+ startups and VCs, including <4-5 most relevant brands from the alum list>.
 
-  Functional Curriculum: <one sentence>.        <- use "AI-First: <one sentence>" when pitch_track = ai
+  Functional Curriculum: <one sentence>.
 
   BSL Competitors: Our BSL students have worked with <sector> companies such as <4-6 names>.
   ```
@@ -100,8 +107,9 @@ Alums: We have 300+ alums across 100+ startups and VCs, including <8-9 brands fr
 
 Competitor: Through our Business Strategy Lab (BSL), Mesa students have worked with <sector> companies in <her/his> space. In Cohort 2, these included <...>. In Cohort 3, they included <...>. In Cohort 4, they included <...>.   <- leave out any cohort with no companies
 
-Functional Curriculum: <2-sentence condensed version of the chosen curriculum + impact>.
-   OR, when pitch_track = ai, replace the paragraph above with:
+Functional Curriculum: <2-sentence condensed version of the chosen curriculum + impact>.   <- ALWAYS include
+
+   AND, only when pitch_track = ai, add this paragraph after it:
 AI Pitch & Curriculum: We have 50+ students placed across 35+ AI startups, including <5 names>, in roles such as GTM Engineer, AI PM and Solutions Engineer. Our curriculum teaches LLMs, RAG, evals and build-vs-buy decisions, and every student ships a working RAG application. They build hands-on with the tools startups use, including Claude, Cursor, n8n, Lovable, Vapi and LangChain.
 
 Relevant students:
@@ -112,4 +120,24 @@ We have three students who fit <Company> well.
 2) ...
 
 3) ...
+
+Questions to ask:
+
+Rapport:
+1. ...
+2. ...
+
+Company & priorities:
+3. ...
+4. ...
+
+Hiring needs:
+5. ...
+6. ...
+
+Functional fit:
+7. ...
+
+Next steps:
+8. ...
 ```
