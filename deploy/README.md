@@ -10,7 +10,8 @@
    - Networking: keep the defaults (new VCN, **public IPv4 address**)
    - SSH keys: **Paste public key** with the key Hermes gave you (`secrets\oracle_preread.pub`)
 4. **Open ports 80 and 443:** go to the instance → Subnet → Security List → Add Ingress Rules, with source `0.0.0.0/0`, TCP, destination ports **80** and **443**.
-5. Send Hermes the instance's **public IP address**.
+5. **Block legacy metadata:** instance → Edit → Instance metadata service → **Require authorization header** (turns off IMDSv1, so a forged request from the app can't read instance credentials).
+6. Send Hermes the instance's **public IP address**.
 
 ## 2. You: DNS
 Where `mesaschool.co` is managed, add an **A record**: name `preread` → value = the public IP.
@@ -21,13 +22,20 @@ ssh -i C:/Users/Admin/secrets/oracle_preread ubuntu@<IP>
 curl -fsSL https://raw.githubusercontent.com/ranesh-alt/Pre_Reads/main/deploy/setup.sh -o setup.sh && bash setup.sh preread.mesaschool.co
 # from the PC: copy private data (never via GitHub)
 bash deploy/push_data.sh <IP>
-# Claude login: `claude setup-token` (you approve in the browser) -> token goes into /etc/preread.env
+# Claude login: `claude setup-token` (you approve in the browser) -> `sudoedit /etc/preread.env` (root-only, mode 600)
 .venv/bin/python server.py adduser <email>     # one account per KAM
 sudo systemctl restart preread && bash deploy/check.sh preread.mesaschool.co
 ```
 
+## Security model (what setup.sh gives you)
+- Caddy terminates HTTPS, adds HSTS/CSP/no-frame/no-store headers, caps request bodies at 1 MB and overwrites any client-sent `X-Forwarded-For` (the login throttle relies on that).
+- The app listens on 127.0.0.1 only. `PREREAD_REQUIRE_LOGIN=1` makes it fail closed: if `data/users.json` is missing or broken nobody gets in (instead of everybody). Session cookies are always `Secure`.
+- `deluser` / re-running `adduser` (password reset) signs that person out of the running server immediately.
+- systemd sandbox (`deploy/preread.service`): read-only system dirs, private /tmp, no privilege escalation, and **no network access to 169.254.169.254 or private ranges** for the app, its page fetcher and Claude Code.
+- `bash deploy/check.sh <domain>` verifies all of the above; it exits non-zero on any FAIL.
+
 ## Day to day
-- Update code: `cd ~/preread && git pull && sudo systemctl restart preread`
+- Update code: `cd ~/preread && git pull && sudo systemctl restart preread` (or re-run `bash deploy/setup.sh <domain>`: it is idempotent and also re-applies the unit and Caddyfile)
 - New student roster: run `build_knowledge.py` on the PC, then `bash deploy/push_data.sh <IP>`
 - Logs: `journalctl -u preread -f`
 - Users: `server.py adduser / deluser / users`
