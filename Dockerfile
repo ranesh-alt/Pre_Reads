@@ -20,7 +20,9 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+RUN pip install --root-user-action=ignore -r requirements.txt \
+ && mkdir -p /app/cache /app/output /app/data /app/work /app/knowledge \
+ && chown -R app:app /app
 
 # Claude Code (native installer) for the non-root user. Auth comes from CLAUDE_CODE_OAUTH_TOKEN at runtime
 # (made on your PC with `claude setup-token`, uses the Claude Max plan, not an API key).
@@ -31,7 +33,6 @@ RUN curl -fsSL https://claude.ai/install.sh | bash \
 ENV PATH=/home/app/.local/bin:$PATH
 
 COPY --chown=app:app . .
-RUN mkdir -p cache output data work knowledge
 
 EXPOSE 10000
 HEALTHCHECK --interval=60s --timeout=5s CMD curl -fsS "http://127.0.0.1:${PORT}/healthz" || exit 1
