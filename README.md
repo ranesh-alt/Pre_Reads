@@ -32,4 +32,4 @@ Apify results are cached in `cache\` (profile 14 days, posts 7 days, colleagues 
 - `writing_guide.md` holds the house-style rules. Edit it to change how pre-reads are written.
 
 ## Files
-`pipeline.py` (engine), `server.py` (web page), `build_knowledge.py`, `writing_guide.md`, `knowledge\`, `cache\`, `output\`.
+`pipeline.py` (engine), `render.py` (page + Word design; `python render.py` re-renders all saved pre-reads), `server.py` (web page), `build_knowledge.py`, `writing_guide.md`, `knowledge\`, `cache\`, `output\`.
