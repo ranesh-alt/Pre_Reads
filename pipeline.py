@@ -396,6 +396,8 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     meta = {"generated": dt.datetime.now().strftime("%d %b %Y %H:%M"), "linkedin": url,
             "gaps": out.get("gaps", []), "checks": out.get("checks", []), "sources": out.get("sources", []),
             "qa": qa, "pitch_track": out.get("pitch_track"), "seconds": round(time.time() - t0)}
+    import render
+    meta["student_links"] = render.links_in(row["relevant_students"] + "\n" + row["final_preread"])
     OUT.mkdir(exist_ok=True)
     name = f"{dt.date.today():%Y-%m-%d}_{slugify(row['company'])}_{slugify(row['poc_name'])}"
     (OUT / f"{name}.json").write_text(json.dumps({"row": row, "meta": meta, "bundle": bundle}, ensure_ascii=False, indent=1), encoding="utf-8")

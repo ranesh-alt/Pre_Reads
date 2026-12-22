@@ -25,6 +25,7 @@ ROSTER_FIELDS = {  # sheet column -> key  (CTC, salary, resume and salary-slip c
     "Full-Time Experience (Post UG)": "experience", "Functional Experience": "functions",
     "Sectoral Experience": "sectors", "Profile Summary": "summary", "Profile Category": "category",
     "Profile Highlight": "highlight", "Sectoral RTW": "best_fit_sector", "Functional RTW": "best_fit_function",
+    "LinkedIn": "linkedin",
 }
 
 
@@ -49,6 +50,8 @@ def load_roster(path):
             rec[key] = str(v).strip()
         if rec.get("name"):
             rec["name"] = " ".join(w if w[:1].isupper() else w.capitalize() for w in rec["name"].split())
+            m = re.search(r"linkedin\.com/in/([^/?#\s]+)", rec.get("linkedin", ""))
+            rec["linkedin"] = f"https://www.linkedin.com/in/{m.group(1)}/" if m else ""
             rec["yoe"] = re.sub(r"\s*Years?", "", rec.get("experience", "")).replace(" ", "")
             out.append(rec)
     return out

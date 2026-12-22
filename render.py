@@ -32,28 +32,65 @@ GROUPS = [
 ]
 
 
-def segments(line):
-    """Split one line into [(text, bold)] runs."""
+_LINKS = None
+
+
+def student_links():
+    """name (lower) -> LinkedIn URL, from knowledge/students.json (built from the student roster)."""
+    global _LINKS
+    if _LINKS is None:
+        f = Path(__file__).parent / "knowledge" / "students.json"
+        try:
+            _LINKS = {x["name"].lower(): x["linkedin"] for x in json.loads(f.read_text(encoding="utf-8")) if x.get("linkedin")}
+        except Exception:
+            _LINKS = {}
+    return _LINKS
+
+
+def links_in(text):
+    """{name: url} for every student named in numbered lines of text."""
+    found = {}
+    for line in str(text or "").split("\n"):
+        m = STUDENT.match(line.strip())
+        if m:
+            nm = m.group(2).split("(")[0].strip()
+            url = student_links().get(nm.lower())
+            if url:
+                found[nm] = url
+    return found
+
+
+def segments(line, links=None):
+    """Split one line into [(text, bold, link)] runs."""
     out = []
-    m = STUDENT.match(line) or COHORT.match(line)
+    m = STUDENT.match(line)
     if m:
-        out.append((m.group(0), True))
+        nm = m.group(2).split("(")[0].strip()
+        url = (links or {}).get(nm) or student_links().get(nm.lower())
+        out.append((m.group(1) + " ", True, None))
+        out.append((nm, True, url))
+        out.append((m.group(2)[len(nm):], True, None))
         rest = line[m.end():]
     else:
-        m = LABEL.match(line)
-        if m and not line.lower().startswith(("http", "www")):
-            out.append((m.group(1), True))
+        m = COHORT.match(line)
+        if m:
+            out.append((m.group(0), True, None))
             rest = line[m.end():]
         else:
-            rest = line
+            m = LABEL.match(line)
+            if m and not line.lower().startswith(("http", "www")):
+                out.append((m.group(1), True, None))
+                rest = line[m.end():]
+            else:
+                rest = line
     pos = 0
     for mm in MONEY.finditer(rest):
         if mm.start() > pos:
-            out.append((rest[pos:mm.start()], False))
-        out.append((mm.group(0), True))
+            out.append((rest[pos:mm.start()], False, None))
+        out.append((mm.group(0), True, None))
         pos = mm.end()
     if pos < len(rest):
-        out.append((rest[pos:], False))
+        out.append((rest[pos:], False, None))
     return out
 
 
@@ -70,29 +107,37 @@ def blocks(text):
 
 
 # ------------------------------------------------------------------ HTML
-def _html_runs(line):
+def _html_runs(line, links=None):
     parts = []
-    for t, b in segments(line):
-        e = URL.sub(lambda m: f"<a href='{m.group(1)}' target=_blank>{m.group(1)}</a>", H.escape(t))
+    for t, b, link in segments(line, links):
+        if link:
+            e = f"<a class=stu href='{H.escape(link)}' target=_blank title='Open LinkedIn'>{H.escape(t)}</a>"
+        else:
+            e = URL.sub(lambda m: f"<a href='{m.group(1)}' target=_blank>{m.group(1)}</a>", H.escape(t))
         parts.append(f"<b>{e}</b>" if b else e)
     return "".join(parts)
 
 
-def rich_html(text, compact=False):
-    out, para = [], []
+def rich_html(text, links=None):
+    out = []
     for kind, s in blocks(text):
         if kind == "heading":
             out.append(f"<h4>{H.escape(s)}</h4>")
         elif kind == "para":
-            out.append(f"<p>{_html_runs(s)}</p>")
+            out.append(f"<p>{_html_runs(s, links)}</p>")
     return "".join(out)
 
 
-def sheet_cell(text):
-    """Cell HTML for the Google Sheets paste (bold kept, line breaks as <br>)."""
+def sheet_cell(text, links=None):
+    """Cell HTML for the Google Sheets paste (bold, student links, line breaks as <br>)."""
+    def run(t, b, link):
+        e = H.escape(t)
+        if link:
+            e = f"<a href='{H.escape(link)}'>{e}</a>"
+        return f"<b>{e}</b>" if b else e
     lines = []
     for line in str(text or "").split("\n"):
-        lines.append("".join(f"<b>{H.escape(t)}</b>" if b else H.escape(t) for t, b in segments(line.strip())) if line.strip() else "")
+        lines.append("".join(run(*r) for r in segments(line.strip(), links)) if line.strip() else "")
     return "<br>".join(lines)
 
 
@@ -121,6 +166,9 @@ details.grp{border:1px solid var(--line);border-radius:10px;margin:10px 0;backgr
 details.grp summary{cursor:pointer;padding:10px 16px;font-weight:700;background:var(--bg);border-radius:10px}
 table.rc{border-collapse:collapse;width:100%} table.rc th,table.rc td{border-top:1px solid var(--line);padding:9px 14px;vertical-align:top;text-align:left;font-size:14px}
 table.rc th{width:24%;color:var(--muted);font-weight:600} table.rc td p{margin:0 0 6px}
+a.stu{color:#0a66c2;text-decoration:none;border-bottom:1px dashed #0a66c2} a.stu:hover{background:#e8f1fb}
+a.stu::after{content:'in';display:inline-block;margin-left:5px;background:#0a66c2;color:#fff;font:700 10px/14px Arial;padding:0 4px;border-radius:3px;vertical-align:2px}
+@media print{a.stu::after{display:none}}
 ol.src{padding-left:20px;font-size:13px;word-break:break-all} a{color:var(--accent)}
 #row{position:absolute;left:-99999px}
 """
@@ -128,6 +176,7 @@ ol.src{padding-left:20px;font-size:13px;word-break:break-all} a{color:var(--acce
 
 def page_html(row, meta, back_link=""):
     e = H.escape
+    links = meta.get("student_links") or {}
     title = ""
     first = str(row.get("poc_profile", "")).split("\n")[0]
     if first.startswith("Current:"):
@@ -153,11 +202,11 @@ def page_html(row, meta, back_link=""):
            "".join(f"<li><span class='pill chk'>CHECK</span>{e(g)}</li>" for g in meta.get("checks", []) + meta.get("qa", []))
     groups = []
     for gname, cols in GROUPS:
-        rows_html = "".join(f"<tr><th>{e(lbl)}</th><td class=rich>{rich_html(row.get(k, ''))}</td></tr>" for k, lbl in cols)
+        rows_html = "".join(f"<tr><th>{e(lbl)}</th><td class=rich>{rich_html(row.get(k, ''), links)}</td></tr>" for k, lbl in cols)
         groups.append(f"<details class=grp><summary>{e(gname)}</summary><table class=rc>{rows_html}</table></details>")
     src = "".join(f"<li><a href='{e(s)}' target=_blank>{e(s)}</a></li>" for s in meta.get("sources", []))
     from pipeline import COLS
-    cells = "".join(f"<td>{sheet_cell(row.get(k, ''))}</td>" for k in COLS)
+    cells = "".join(f"<td>{sheet_cell(row.get(k, ''), links)}</td>" for k in COLS)
     return f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Pre-Read · {e(row.get('poc_name', ''))} · {e(row.get('company', ''))}</title><style>{CSS}</style>
 <div class=wrap>{back_link}
@@ -168,7 +217,7 @@ def page_html(row, meta, back_link=""):
 <button onclick="window.print()">Print / PDF</button><span id=msg></span></div>
 {f"<div class='card warn'><h2>⚠ Check before the call</h2><ul>{warn}</ul></div>" if warn else ""}
 <div class=card><h2>Summary <span class=tag>for the call</span></h2><div class=sum>{''.join(cards)}</div></div>
-<div class=card><h2>Final Pre-Read <span class=tag>read before</span></h2><div class=rich id=fin>{rich_html(row.get('final_preread', ''))}</div></div>
+<div class=card><h2>Final Pre-Read <span class=tag>read before</span></h2><div class=rich id=fin>{rich_html(row.get('final_preread', ''), links)}</div></div>
 <div class=card><h2>Research columns <span class=tag>sheet view</span></h2>{''.join(groups)}</div>
 {f"<div class=card><h2>Sources</h2><ol class=src>{src}</ol></div>" if src else ""}
 <p style="color:var(--muted);font-size:12.5px">Generated {e(meta.get('generated', ''))}{' in ' + str(meta.get('seconds')) + 's' if meta.get('seconds') else ''}.</p>
@@ -179,8 +228,10 @@ function flash(t){{const m=document.getElementById('msg');m.textContent=t;setTim
 function copyRow(){{const t=document.getElementById('row');
  navigator.clipboard.write([new ClipboardItem({{'text/html':new Blob(['<meta charset=utf-8>'+t.outerHTML],{{type:'text/html'}}),'text/plain':new Blob([t.innerText],{{type:'text/plain'}})}})])
  .then(()=>flash('Row copied: click column A of an empty row in the Pre Reads tab and press Ctrl+V'))}}
-function copyText(id){{const el=document.getElementById(id);const txt=el.tagName==='PRE'?el.textContent:el.innerText;
- navigator.clipboard.writeText(txt).then(()=>flash('Copied'))}}
+function copyText(id){{const el=document.getElementById(id);
+ if(el.tagName==='PRE'){{navigator.clipboard.writeText(el.textContent).then(()=>flash('Copied'));return}}
+ navigator.clipboard.write([new ClipboardItem({{'text/html':new Blob(['<meta charset=utf-8>'+el.innerHTML],{{type:'text/html'}}),'text/plain':new Blob([el.innerText],{{type:'text/plain'}})}})])
+ .then(()=>flash('Copied (student names keep their LinkedIn links in Docs / Gmail / Sheets)'))}}
 </script>"""
 
 
@@ -201,8 +252,36 @@ def write_docx(path, row, meta):
         sh.set(qn("w:val"), "clear"); sh.set(qn("w:color"), "auto"); sh.set(qn("w:fill"), fill)
         pr.append(sh)
 
+    links = meta.get("student_links") or {}
+
+    def add_link(p, text, url, size=None):
+        rid = p.part.relate_to(url, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", is_external=True)
+        hl = OxmlElement("w:hyperlink")
+        hl.set(qn("r:id"), rid)
+        r = OxmlElement("w:r")
+        rpr = OxmlElement("w:rPr")
+        for tag, val in (("w:b", None), ("w:color", "0A66C2"), ("w:u", "single")):
+            el = OxmlElement(tag)
+            if val:
+                el.set(qn("w:val"), val)
+            rpr.append(el)
+        if size:
+            sz = OxmlElement("w:sz")
+            sz.set(qn("w:val"), str(int(size * 2)))
+            rpr.append(sz)
+        r.append(rpr)
+        t = OxmlElement("w:t")
+        t.text = text
+        t.set(qn("xml:space"), "preserve")
+        r.append(t)
+        hl.append(r)
+        p._p.append(hl)
+
     def add_runs(p, line, size=None):
-        for t, b in segments(line):
+        for t, b, link in segments(line, links):
+            if link:
+                add_link(p, t, link, size)
+                continue
             r = p.add_run(t)
             r.bold = b
             if size:
@@ -321,6 +400,8 @@ def rerender_all():
     for j in sorted(pipeline.OUT.glob("*.json")):
         d = json.loads(j.read_text(encoding="utf-8"))
         row, meta = d["row"], d["meta"]
+        meta["student_links"] = links_in(row.get("relevant_students", "") + "\n" + row.get("final_preread", ""))
+        j.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
         (j.with_suffix(".html")).write_text(page_html(row, meta), encoding="utf-8")
         write_docx(j.with_suffix(".docx"), row, meta)
         n += 1
