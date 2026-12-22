@@ -169,9 +169,35 @@ table.rc th{width:24%;color:var(--muted);font-weight:600} table.rc td p{margin:0
 a.stu{color:#0a66c2;text-decoration:none;border-bottom:1px dashed #0a66c2} a.stu:hover{background:#e8f1fb}
 a.stu::after{content:'in';display:inline-block;margin-left:5px;background:#0a66c2;color:#fff;font:700 10px/14px Arial;padding:0 4px;border-radius:3px;vertical-align:2px}
 @media print{a.stu::after{display:none}}
+.conf{display:inline-block;font:700 12px 'Segoe UI',Arial;padding:3px 10px;border-radius:999px;margin:0 6px 6px 0}
+table.ev{border-collapse:collapse;width:100%} table.ev td{border-top:1px solid var(--line);padding:7px 8px;font-size:13.5px;vertical-align:top}
+table.ev td:first-child{width:28px;text-align:center;font-size:15px}
 ol.src{padding-left:20px;font-size:13px;word-break:break-all} a{color:var(--accent)}
 #row{position:absolute;left:-99999px}
 """
+
+
+BADGE = {"green": ("#e3f6e8", "#17733a", "2+ sources checked"), "yellow": ("#fff3d6", "#8a5600", "1 source"),
+         "red": ("#ffe1e1", "#a01818", "not verified")}
+STATUS = {"verified": ("✓", "#17733a", "Confirmed on the source page"), "blocked": ("?", "#8a5600", "Page could not be opened to check"),
+          "not_found": ("✗", "#a01818", "Dropped: not supported by the source page"), "linkedin": ("in", "#0a66c2", "LinkedIn")}
+FIELD_LABEL = {"total_funding": "Total funding", "latest_round_amount": "Latest round", "latest_round_type": "Round type",
+               "latest_round_date": "Round date", "lead_investor": "Lead investor", "other_investors": "Other investors",
+               "valuation": "Valuation", "revenue": "Revenue", "revenue_fy": "Revenue year", "what_it_does": "What it does",
+               "sector": "Sector", "founded_year": "Founded", "hq_city": "HQ", "sub_brands": "Sub-brands",
+               "founder_background": "Founder background", "scale_metric": "Scale", "recent_news": "Recent news"}
+
+
+def badges_html(conf):
+    out = []
+    for g in ("Funding", "Valuation", "Revenue"):
+        c = (conf or {}).get(g)
+        if not c:
+            continue
+        bg, fg, txt = BADGE[c["level"]]
+        tip = ", ".join(c.get("sources") or []) or "no checked source"
+        out.append(f"<span class=conf style='background:{bg};color:{fg}' title='{H.escape(tip)}'>{g}: {txt}</span>")
+    return "".join(out)
 
 
 def page_html(row, meta, back_link=""):
@@ -205,6 +231,17 @@ def page_html(row, meta, back_link=""):
         rows_html = "".join(f"<tr><th>{e(lbl)}</th><td class=rich>{rich_html(row.get(k, ''), links)}</td></tr>" for k, lbl in cols)
         groups.append(f"<details class=grp><summary>{e(gname)}</summary><table class=rc>{rows_html}</table></details>")
     src = "".join(f"<li><a href='{e(s)}' target=_blank>{e(s)}</a></li>" for s in meta.get("sources", []))
+    facts = meta.get("facts") or []
+    order = {"verified": 0, "blocked": 1, "linkedin": 2, "not_found": 3}
+    ev_rows = "".join(
+        f"<tr><td style='color:{STATUS.get(f.get('status'), ('', '#555', ''))[1]};font-weight:800' title='{e(STATUS.get(f.get('status'), ('', '', ''))[2])}'>"
+        f"{STATUS.get(f.get('status'), ('•', '', ''))[0]}</td><td><b>{e(FIELD_LABEL.get(f.get('field'), f.get('field', '')))}</b></td>"
+        f"<td{' style=text-decoration:line-through;color:#999' if f.get('status') == 'not_found' else ''}>{e(f.get('value', ''))}</td>"
+        f"<td><a href='{e(f.get('source_url', ''))}' target=_blank>{e(f.get('domain', ''))}</a></td></tr>"
+        for f in sorted(facts, key=lambda x: (order.get(x.get("status"), 9), x.get("field", ""))))
+    evidence = (f"<div class=card><h2>Evidence <span class=tag>code-checked</span></h2><div style='margin-bottom:8px'>{badges_html(meta.get('confidence'))}</div>"
+                f"<p style='color:var(--muted);font-size:13px;margin:0 0 8px'>✓ confirmed on the source page · ? page could not be opened · ✗ dropped, not on the page</p>"
+                f"<table class=ev>{ev_rows}</table></div>") if facts else ""
     from pipeline import COLS
     cells = "".join(f"<td>{sheet_cell(row.get(k, ''), links)}</td>" for k in COLS)
     return f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
@@ -212,6 +249,7 @@ def page_html(row, meta, back_link=""):
 <div class=wrap>{back_link}
 <div class=hero><h1>{e(row.get('poc_name', ''))}</h1><div class=sub>{e(title) or e(row.get('company', ''))}</div>
 <div class=chips>{''.join(chips)}</div></div>
+{f"<div style='margin:-4px 0 8px'>{badges_html(meta.get('confidence'))}</div>" if meta.get('confidence') else ""}
 <div class=bar><button class=primary onclick="copyRow()">Copy row for Google Sheets</button>
 <button onclick="copyText('fin')">Copy Final Pre-Read</button><button onclick="copyText('sumtxt')">Copy Summary</button>
 <button onclick="window.print()">Print / PDF</button><span id=msg></span></div>
@@ -219,7 +257,8 @@ def page_html(row, meta, back_link=""):
 <div class=card><h2>Summary <span class=tag>for the call</span></h2><div class=sum>{''.join(cards)}</div></div>
 <div class=card><h2>Final Pre-Read <span class=tag>read before</span></h2><div class=rich id=fin>{rich_html(row.get('final_preread', ''), links)}</div></div>
 <div class=card><h2>Research columns <span class=tag>sheet view</span></h2>{''.join(groups)}</div>
-{f"<div class=card><h2>Sources</h2><ol class=src>{src}</ol></div>" if src else ""}
+{evidence}
+{f"<div class=card><h2>Sources</h2><ol class=src>{src}</ol></div>" if src and not facts else ""}
 <p style="color:var(--muted);font-size:12.5px">Generated {e(meta.get('generated', ''))}{' in ' + str(meta.get('seconds')) + 's' if meta.get('seconds') else ''}.</p>
 <pre id=sumtxt style="display:none">{e(row.get('summary', ''))}</pre>
 <table id=row><tr>{cells}</tr></table></div>
@@ -383,7 +422,32 @@ def write_docx(path, row, meta):
             c[0].paragraphs[0].add_run(lbl).bold = True
             rich(c[1], row.get(k, ""), size=9.5, space=2, is_cell=True)
 
-    if meta.get("sources"):
+    facts = meta.get("facts") or []
+    if facts:
+        section("Evidence (code-checked)")
+        conf = meta.get("confidence") or {}
+        p = d.add_paragraph()
+        for g in ("Funding", "Valuation", "Revenue"):
+            if g in conf:
+                fg = {"green": RGBColor(0x17, 0x73, 0x3A), "yellow": RGBColor(0x8A, 0x56, 0x00), "red": RGBColor(0xA0, 0x18, 0x18)}[conf[g]["level"]]
+                a = p.add_run(f"{g}: {BADGE[conf[g]['level']][2]}    "); a.bold = True; a.font.color.rgb = fg
+        tb = d.add_table(rows=1, cols=4)
+        tb.style = "Table Grid"
+        for i, h in enumerate(("", "Fact", "Value", "Source")):
+            c = tb.rows[0].cells[i]; shade(c, "EEF1FD"); c.paragraphs[0].add_run(h).bold = True
+        order = {"verified": 0, "blocked": 1, "linkedin": 2, "not_found": 3}
+        for f in sorted(facts, key=lambda x: (order.get(x.get("status"), 9), x.get("field", ""))):
+            c = tb.add_row().cells
+            sym, _, _ = STATUS.get(f.get("status"), ("•", "", ""))
+            c[0].paragraphs[0].add_run(sym).bold = True
+            c[1].paragraphs[0].add_run(FIELD_LABEL.get(f.get("field"), f.get("field", ""))).bold = True
+            rv = c[2].paragraphs[0].add_run(f.get("value", ""))
+            rv.font.strike = f.get("status") == "not_found"
+            if f.get("source_url"):
+                add_link(c[3].paragraphs[0], f.get("domain") or f["source_url"], f["source_url"], 9)
+            for cell, w in zip(c, (Cm(0.8), Cm(3.4), Cm(9), Cm(4.2))):
+                cell.width = w
+    elif meta.get("sources"):
         section("Sources")
         for s in meta["sources"]:
             p = d.add_paragraph(style="List Number")

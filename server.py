@@ -37,7 +37,8 @@ table{border-collapse:collapse;width:100%} td{border-top:1px solid #eef0f5;paddi
 <div><label class=l>Call date</label><input type=date name=date></div>
 <div><label class=l>Call time</label><input name=time placeholder="5:00 PM"></div>
 </div>
-<div class=opt><label><input type=checkbox name=alums checked> Find IIM / ISB / IIT / XLRI / FMS colleagues at the company (about $0.16 of Apify credit)</label></div>
+<div class=opt><label><input type=checkbox name=alums checked> Find IIM / ISB / IIT / XLRI / FMS colleagues at the company (about $0.16 of Apify credit, once per company)</label><br>
+<label><input type=checkbox name=refresh> Refresh company research (otherwise reused for 30 days, so every PoC at a company gets the same facts)</label></div>
 <button id=go>Generate pre-read</button></form></div>
 <div class=card><h2>Progress</h2><pre id=log>Ready.</pre></div>
 <div class=card><h2>Recent pre-reads</h2><table>%RECENT%</table></div></div>
@@ -65,7 +66,8 @@ def worker(jid, form):
             LOCK.acquire()
         try:
             name, _, _ = pipeline.generate(form.get("url", ""), form.get("kam", ""), form.get("date", ""),
-                                           form.get("time", ""), form.get("alums") == "on", log, form.get("pronoun", ""))
+                                           form.get("time", ""), form.get("alums") == "on", log, form.get("pronoun", ""),
+                                           form.get("refresh") == "on")
             job["name"] = name
         finally:
             LOCK.release()

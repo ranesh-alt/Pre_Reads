@@ -9,6 +9,8 @@ CLI:  .venv\\Scripts\\python pipeline.py <linkedin-url> --kam VJ --date "2026-12
 import argparse, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 
+import verify
+
 HERE = Path(__file__).parent
 KB = HERE / "knowledge"
 CACHE = HERE / "cache"
@@ -222,9 +224,10 @@ def build_prompt(bundle, exclude_company="", exclude_poc=""):
         guide,
         knowledge_text(exclude_company, exclude_poc),
         f"## Today\n{dt.date.today():%d %b %Y}",
-        "## Data collected for THIS PoC (LinkedIn via Apify)\n" + json.dumps(bundle, ensure_ascii=False, indent=1),
-        "## Task\nResearch the company on the web, then return the JSON object with every key filled as described. "
-        "Return only the structured output."])
+        "## Data collected for THIS PoC (LinkedIn via Apify + checked company research)\n" + json.dumps(bundle, ensure_ascii=False, indent=1),
+        "## Task\nWrite the pre-read from the data above only (no web access in this step). Company facts must come from "
+        "`company_dossier.facts` (status verified first; status blocked = usable but add a check) or from the company's "
+        "LinkedIn page / leader profiles. Return the JSON object with every key filled as described."])
 
 
 def find_claude():
@@ -232,13 +235,14 @@ def find_claude():
     return str(p) if p.exists() else (shutil.which("claude.exe") or shutil.which("claude") or "claude")
 
 
-def run_claude(prompt, log, timeout=1200):
+def run_claude(prompt, log, schema=None, web=True, label="Claude", timeout=1200):
     WORK.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     cmd = [find_claude(), "-p", "--output-format", "json", "--no-session-persistence",
-           "--allowedTools", "WebSearch", "WebFetch", "--disallowedTools", "Bash", "Edit", "Write",
-           "--json-schema", json.dumps(output_schema())]
-    log("Claude: researching the company and writing (3-8 min)...")
+           *(["--allowedTools", "WebSearch", "WebFetch"] if web else []),
+           "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit", *([] if web else ["WebSearch", "WebFetch"]),
+           "--json-schema", json.dumps(schema or output_schema())]
+    log(f"{label}...")
     t = time.time()
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                        cwd=WORK, env=env, timeout=timeout)
@@ -254,7 +258,7 @@ def run_claude(prompt, log, timeout=1200):
     if not out:
         raise RuntimeError("Claude returned no structured output")
     n_search = sum(int(m.get("webSearchRequests") or 0) for m in (d.get("modelUsage") or {}).values())
-    log(f"Claude: done in {time.time() - t:.0f}s ({n_search} web searches, {d.get('num_turns', '?')} turns)")
+    log(f"  done in {time.time() - t:.0f}s ({n_search} web searches)")
     return out
 
 
@@ -348,6 +352,121 @@ def append_xlsx(path, row):
     wb.save(path)
 
 
+
+# ----------------------------------------------------------------- company dossier (cached per company)
+RESEARCH_FIELDS = ["what_it_does", "sector", "founded_year", "hq_city", "sub_brands", "total_funding", "latest_round_type",
+                   "latest_round_amount", "latest_round_date", "lead_investor", "other_investors", "valuation", "revenue",
+                   "revenue_fy", "founder_background", "scale_metric", "recent_news"]
+LEADER_PAT = re.compile(r"\bfounder\b|co-?founder|\bceo\b|chief executive|managing director|\bchairman\b|\bchairperson\b", re.I)
+NOT_LEADER = re.compile(r"assistant to|office of|founder'?s office|\bea\b|executive assistant|chief of staff", re.I)
+
+
+def research_schema():
+    fact = {"type": "object", "properties": {
+        "field": {"type": "string", "enum": RESEARCH_FIELDS}, "value": {"type": "string"},
+        "source_url": {"type": "string"}, "quote": {"type": "string"},
+        "source_tier": {"type": "integer"}, "published": {"type": "string"}},
+        "required": ["field", "value", "source_url", "quote", "source_tier"]}
+    return {"type": "object", "properties": {
+        "facts": {"type": "array", "items": fact},
+        "not_found": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["facts", "not_found", "notes"]}
+
+
+def compact_company(c):
+    hq = next((l for l in c.get("locations") or [] if l.get("headquarter")), (c.get("locations") or [{}])[0] if c.get("locations") else {})
+    return {k: v for k, v in {
+        "name": c.get("name"), "linkedin": c.get("linkedinUrl"), "website": (c.get("website") or "").strip(),
+        "tagline": c.get("tagline"), "description": (c.get("description") or "")[:1500],
+        "industry": ", ".join(i.get("name", "") for i in c.get("industries") or []),
+        "specialities": c.get("specialities"), "employees_on_linkedin": c.get("employeeCount"),
+        "employee_range": c.get("employeeCountRange"), "followers": c.get("followerCount"),
+        "hq": ((hq or {}).get("parsed") or {}).get("text"), "founded": (c.get("foundedOn") or {}).get("year") if isinstance(c.get("foundedOn"), dict) else c.get("foundedOn"),
+    }.items() if v}
+
+
+def compact_leaders(items, company_id):
+    out = []
+    for p in items:
+        cur = (p.get("currentPosition") or [{}])
+        cur = [c for c in cur if str(c.get("companyId") or "") == str(company_id)] or cur
+        title = (cur[0] if cur else {}).get("position") or p.get("headline") or ""
+        if not LEADER_PAT.search(title) or NOT_LEADER.search(title):
+            continue
+        if company_id and cur and str(cur[0].get("companyId") or company_id) != str(company_id):
+            continue
+        prof = compact_profile(p)
+        prof["experience"] = prof["experience"][:6]
+        prof.pop("computed_yoe_hint", None)
+        prof.pop("extras", None)
+        prof["title_at_company"] = title
+        out.append(prof)
+    return out
+
+
+def company_dossier(cur, log, alum_search=True, refresh=False):
+    url = cur.get("company_linkedin") or ""
+    m = re.search(r"/company/([^/?#]+)", url)
+    key = slugify(m.group(1) if m else cur.get("company", "unknown"))
+    f = CACHE / f"dossier_{key}.json"
+    if f.exists() and not refresh and time.time() - f.stat().st_mtime < 30 * 86400:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if alum_search and d.get("colleagues", {}).get("skipped") and url:
+            d["colleagues"] = colleague_search(url, log)
+            f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"Company dossier for {cur.get('company')}: reused (researched {d.get('researched', '?')}; tick 'Refresh' to redo)")
+        return d
+    d = {"researched": dt.date.today().isoformat(), "company_linkedin": url}
+    if url:
+        log("Apify: company LinkedIn page + founders/CEO profiles...")
+        page = apify("harvestapi~linkedin-company", {"companies": [url]}, 30, log)
+        d["linkedin_page"] = compact_company(page[0]) if page else {}
+        cid = (page[0].get("id") if page else "") or ""
+        try:
+            lead = apify("harvestapi~linkedin-company-employees",
+                         {"profileScraperMode": "Full ($8 per 1k)", "companies": [url], "maxItems": 8,
+                          "jobTitles": ["Founder", "Co-Founder", "Co-founder", "CEO", "Chief Executive Officer",
+                                        "Managing Director", "Chairman"]}, 30, log)
+            d["leaders"] = compact_leaders(lead, cid)
+        except Exception as e:
+            log(f"  leader search failed: {e}")
+            d["leaders"] = []
+        d["colleagues"] = colleague_search(url, log) if alum_search else {"skipped": True}
+    else:
+        d.update(linkedin_page={}, leaders=[], colleagues={"skipped": True})
+    guide = (HERE / "research_guide.md").read_text(encoding="utf-8")
+    known = {"company_name": cur.get("company"), "linkedin_page": d.get("linkedin_page"),
+             "leaders_from_linkedin": [{"name": l["name"], "title": l["title_at_company"],
+                                        "education": [e.get("school") for e in l.get("education", [])]} for l in d["leaders"]]}
+    prompt = f"{guide}\n\n## Today\n{dt.date.today():%d %b %Y}\n\n## What we already know (LinkedIn)\n" + \
+             json.dumps(known, ensure_ascii=False, indent=1) + "\n\n## Task\nResearch this company and return the facts JSON."
+    res = run_claude(prompt, log, schema=research_schema(), web=True, label="Claude: researching the company with sources (1-3 min)")
+    facts = verify.verify_facts(res.get("facts", []), log)
+    d.update(facts=facts, not_found=res.get("not_found", []), notes=res.get("notes", []),
+             confidence=verify.confidence(facts), sanity=verify.sanity(facts))
+    CACHE.mkdir(exist_ok=True)
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    return d
+
+
+def colleague_search(company_url, log):
+    log("Apify: premium-school colleagues...")
+    try:
+        items = apify("harvestapi~linkedin-profile-search",
+                      {"profileScraperMode": "Full", "currentCompanies": [company_url],
+                       "schools": PREMIUM_SCHOOLS, "maxItems": 15, "takePages": 1}, 30, log, timeout=400)
+        return compact_colleagues(items, "")
+    except Exception as e:
+        log(f"  colleague search failed: {e}")
+        return {"skipped": True, "error": str(e)[:200]}
+
+
+def dossier_for_writer(d):
+    keep = [{k: f.get(k) for k in ("field", "value", "source_url", "published", "status")}
+            for f in d.get("facts", []) if f["status"] in ("verified", "blocked", "linkedin")]
+    return {"linkedin_page": d.get("linkedin_page"), "leaders": d.get("leaders"), "facts": keep,
+            "not_found": d.get("not_found"), "research_notes": d.get("notes"), "sanity_warnings": d.get("sanity")}
+
 # ----------------------------------------------------------------- main entry
 def normalise_url(u):
     u = u.strip()
@@ -357,7 +476,7 @@ def normalise_url(u):
     return f"https://www.linkedin.com/in/{m.group(1)}/", m.group(1)
 
 
-def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_default, pronoun=""):
+def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_default, pronoun="", refresh_company=False):
     url, slug_id = normalise_url(url)
     t0 = time.time()
     log("Apify: fetching LinkedIn profile and posts...")
@@ -368,17 +487,7 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     prof = compact_profile(prof_raw[0])
     posts = compact_posts(apify("harvestapi~linkedin-profile-posts", {"targetUrls": [url], "maxPosts": 10}, 7, log), slug_id)
     cur = next((e for e in prof["experience"] if not e.get("end") or e.get("end") == "Present"), prof["experience"][0] if prof["experience"] else {})
-    colleagues = {"skipped": True}
-    if alum_search and cur.get("company_linkedin"):
-        log(f"Apify: searching premium-school colleagues at {cur.get('company')}...")
-        try:
-            items = apify("harvestapi~linkedin-profile-search",
-                          {"profileScraperMode": "Full", "currentCompanies": [cur["company_linkedin"]],
-                           "schools": PREMIUM_SCHOOLS, "maxItems": 15, "takePages": 1}, 30, log, timeout=400)
-            colleagues = compact_colleagues(items, url)
-        except Exception as e:
-            log(f"  colleague search failed: {e}")
-            colleagues = {"skipped": True, "error": str(e)[:200]}
+    dossier = company_dossier(cur, log, alum_search, refresh_company)
 
     cd = parse_date(chat_date) if chat_date else None
     basics = {"chat_week": fmt_day(cd - dt.timedelta(days=cd.weekday())) if cd else "",
@@ -388,15 +497,24 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     if pron:
         prof["pronoun"] = pron
     bundle = {"pronoun_to_use": pron or "not given - use the name", "poc_linkedin_url": url, "kam": kam, "call": f"{basics['chat_date']} {basics['chat_time']}".strip(),
-              "profile": prof, "recent_posts": posts, "premium_school_colleagues": colleagues}
+              "profile": prof, "recent_posts": posts,
+              "premium_school_colleagues": dossier.get("colleagues", {"skipped": True}),
+              "company_dossier": dossier_for_writer(dossier)}
     prompt = build_prompt(bundle, basics["company"], prof["name"])
-    out = run_claude(prompt, log)
+    out = run_claude(prompt, log, web=False, label="Claude: writing the pre-read (1-2 min)")
     row = assemble(basics, out)
     qa = quality_checks(row, out)
     meta = {"generated": dt.datetime.now().strftime("%d %b %Y %H:%M"), "linkedin": url,
-            "gaps": out.get("gaps", []), "checks": out.get("checks", []), "sources": out.get("sources", []),
+            "gaps": out.get("gaps", []), "checks": dossier.get("sanity", []) + out.get("checks", []),
+            "sources": sorted({f["source_url"] for f in dossier.get("facts", []) if f["status"] in ("verified", "blocked")}),
+            "confidence": dossier.get("confidence", {}),
+            "facts": [{k: f.get(k) for k in ("field", "value", "source_url", "status", "why", "domain")} for f in dossier.get("facts", [])],
             "qa": qa, "pitch_track": out.get("pitch_track"), "seconds": round(time.time() - t0)}
     import render
+    dropped = [f for f in dossier.get("facts", []) if f["status"] == "not_found"]
+    if dropped:
+        meta["checks"].append(f"{len(dropped)} researched claim(s) were dropped because their source page did not support them: "
+                              + "; ".join(f"{f['field']} = {f['value']} ({f['domain']})" for f in dropped[:5]))
     meta["student_links"] = render.links_in(row["relevant_students"] + "\n" + row["final_preread"])
     OUT.mkdir(exist_ok=True)
     name = f"{dt.date.today():%Y-%m-%d}_{slugify(row['company'])}_{slugify(row['poc_name'])}"
@@ -419,7 +537,8 @@ if __name__ == "__main__":
     ap.add_argument("--date", default="", help="call date, e.g. 2026-12-23 or '23 December'")
     ap.add_argument("--time", default="", help="call time, e.g. '5:00 PM' or 17:00")
     ap.add_argument("--pronoun", default="", choices=["", "she", "he"])
+    ap.add_argument("--refresh-company", action="store_true", help="redo company research even if cached")
     ap.add_argument("--no-alum-search", action="store_true", help="skip the $0.16 colleague search")
     a = ap.parse_args()
-    name, row, meta = generate(a.url, a.kam, a.date, a.time, not a.no_alum_search, pronoun=a.pronoun)
+    name, row, meta = generate(a.url, a.kam, a.date, a.time, not a.no_alum_search, pronoun=a.pronoun, refresh_company=a.refresh_company)
     print(str(OUT / f"{name}.docx"))

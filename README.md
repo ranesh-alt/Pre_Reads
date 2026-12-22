@@ -19,11 +19,18 @@ Every run writes `output\<date>_<company>_<name>.docx/.html/.json` and adds a ro
 |---|---|---|
 | Profile: roles, dates, education, honours | Apify `harvestapi/linkedin-profile-scraper` (no LinkedIn login) | $0.004 |
 | Last 10 posts | Apify `harvestapi/linkedin-profile-posts` | up to $0.02 |
-| Colleagues from IIM/ISB/IIT/XLRI/FMS/Mesa | Apify `harvestapi/linkedin-profile-search` (optional) | about $0.16 |
-| Company research and writing | Claude Code (`claude -p`) on the claude.ai Max plan, with web search | no API bill; uses Max usage |
-| Mesa alums, AI pitch, curriculum, BSL, students | `knowledge\` (built from the hand-written Pre Reads tab) | free |
+| **Company dossier** (once per company, reused for 30 days) | | |
+| · Company LinkedIn page (HQ, size, industry) | Apify `harvestapi/linkedin-company` | $0.004 |
+| · Founders / CEO profiles with education | Apify `harvestapi/linkedin-company-employees` (title filter + code filter) | about $0.09 |
+| · IIM/ISB/IIT/XLRI/FMS/Mesa colleagues (optional) | Apify `harvestapi/linkedin-profile-search` | about $0.16 |
+| · Funding, revenue, valuation, news **with evidence** | Claude Code on the Max plan + `research_guide.md` (source tiers; verbatim quote per fact) | no API bill |
+| · **Fact check** | `verify.py` opens every source page and confirms each number and name appears next to the claim's wording; failures are dropped | free |
+| Writing (no web access; only checked facts) | Claude Code + `writing_guide.md` | no API bill |
+| Mesa alums, AI pitch, curriculum, BSL, students | `knowledge\` (Pre Reads tab + student roster) | free |
 
-Apify results are cached in `cache\` (profile 14 days, posts 7 days, colleagues 30 days), so re-running the same person costs nothing. The Apify free plan gives $5 a month, which is about 25-30 pre-reads with the colleague search, or 150+ without it. The token is read from `C:\Users\Admin\secrets\apify_token.txt`.
+**Confidence badges:** Funding, Valuation and Revenue show **green** (2+ independent sources confirmed), **yellow** (1 source, or the page could not be opened) or **red** (nothing confirmed). Each pre-read ends with an **Evidence** table listing every fact, its source and whether it was confirmed (✓), unchecked (?) or dropped (✗).
+
+Apify results are cached in `cache\` (profile 14 days, posts 7 days, company dossier 30 days). Re-running the same person, or another PoC at the same company, costs almost nothing. Tick **Refresh company research** to redo a company. The $5 a month Apify free plan covers roughly 15-20 new companies with the colleague search, or 40+ without it. The token is read from `C:\Users\Admin\secrets\apify_token.txt`.
 
 ## Keeping it accurate
 - `knowledge\` is rebuilt from the latest *Pre Reads* tab export: `.venv\Scripts\python build_knowledge.py "<path to Pre Reads.csv>"`.
@@ -32,4 +39,4 @@ Apify results are cached in `cache\` (profile 14 days, posts 7 days, colleagues 
 - `writing_guide.md` holds the house-style rules. Edit it to change how pre-reads are written.
 
 ## Files
-`pipeline.py` (engine), `render.py` (page + Word design; `python render.py` re-renders all saved pre-reads), `server.py` (web page), `build_knowledge.py`, `writing_guide.md`, `knowledge\`, `cache\`, `output\`.
+`pipeline.py` (engine), `verify.py` (fact check), `research_guide.md`, `render.py` (page + Word design; `python render.py` re-renders all saved pre-reads), `server.py` (web page), `build_knowledge.py`, `writing_guide.md`, `knowledge\`, `cache\`, `output\`.

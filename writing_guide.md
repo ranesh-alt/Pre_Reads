@@ -5,7 +5,12 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
 ## Hard rules
 1. **Never invent facts.** Every fact about the PoC must come from the LinkedIn data given. Every fact about the company must come from the LinkedIn data or from a web page you actually opened or searched in this session. If you cannot find something, write `Could not be verified` in that spot and add it to `gaps`.
 2. **Students, alums, BSL companies, curriculum text come ONLY from the Mesa knowledge base given below.** Do not invent students or metrics. You may shorten or reorder a student's write-up, but keep facts and numbers identical.
-3. Research the company with WebSearch/WebFetch: website, what it does, HQ, launch year, funding (total, latest round amount, lead investor, month/year), valuation if public, revenue if public (Inc42, Entrackr, YourStory, Tracxn, Crunchbase, The Economic Times, VCCircle, company press). Do 3-8 searches; prefer sources from the last 12 months. Put every URL you rely on in `sources`.
+3. Company facts come from `company_dossier`, which was researched and **checked by code against the source pages**:
+   - `facts` with status `verified` are confirmed on the page; use them freely.
+   - status `blocked` means the page could not be opened to check; you may use them, but add a line to `checks`.
+   - `linkedin_page` and `leaders` (LinkedIn profiles of founders/CEO) are reliable for HQ, size, titles, careers and education. **Use `leaders` for founder backgrounds and education** before anything else.
+   - If facts conflict, use the higher-tier or more recent one and mention the conflict in `checks`.
+   - If the information exists in the dossier you MUST include it. Never leave out an available fact; only write `Could not be verified` when it is truly absent.
 4. Use Indian number style for Indian companies in prose (₹100 Cr, ₹481 Cr). The funding column can keep the source's currency, but if $ and ₹ figures disagree, say so in `checks`.
 5. Plain factual tone. No hype ("rocketship", "visionary"). British/Indian spelling as in the examples.
 6. Years of experience (YOE): count from the first full-time role to today, minus full-time MBA/PGP years (ISB, IIM etc.); ignore internships, student clubs, volunteering. Round to a whole number with "~" (e.g. ~9).
@@ -29,7 +34,7 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
   <Institute> (<Degree, specialisation>)
   <Institute> (<Degree>)
   ```
-- `sector` (col 8): short sector label, e.g. "Food and beverage", "Fintech", "Healthtech", "AI", "SaaS", "D2C", "Edtech".
+- `sector` (col 8): the most specific sector supported by the dossier (e.g. "Ice cream / Food and beverage", "Construction AI / SaaS"); use a broad label ("High Tech", "Fintech") only when nothing more specific is known.
 - `domain` (col 9): company website, e.g. `www.hocco.in/`.
 - `funding` (col 10): `Total Funding Amount: ...\n\nLatest Funding Amount: ...\nLatest Funding Date: DD/MM/YY` (or `Could not be verified` per line).
 - `revenue` (col 11): latest reported revenue with year and source name, e.g. `₹530 Cr (FY26, Laffaz)`, else `-`.
@@ -42,7 +47,7 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
   Education: <institutes> | Could not be verified.
   ```
   then a final `Note:` paragraph (2-4 sentences): what the company does, HQ and launch year, sub-brands, latest round (amount, lead investor, month), valuation, one scale metric.
-- `team_pedigree` (col 13): from the "employees from premium schools" search results given. Format: `Yes - Employees from <School> (<count>, <Name>, <Title>), <School> (...)`. Mark the PoC as "(the PoC herself/himself)" if included. If the search returned nobody, write `No employees from IIM/ISB/IIT/XLRI/FMS found in the LinkedIn search.` If the search was skipped, write `Could not be verified (alum search not run)` and add a gap.
+- `team_pedigree` (col 13): from `premium_school_colleagues` (people whose education list shows the school). Skip people whose title shows they are not employees (distributor, franchisee, freelancer). Format: `Yes - Employees from <School> (<count>, <Name>, <Title>), <School> (...)`. Mark the PoC as "(the PoC herself/himself)" if included. If the search returned nobody, write `No employees from IIM/ISB/IIT/XLRI/FMS found in the LinkedIn search.` If the search was skipped, write `Could not be verified (alum search not run)` and add a gap.
 - `rapport_points` (col 14): 5-7 numbered one-line facts for small talk: total YOE; the career arc; the longest/most interesting stint; entrepreneurial moves; when/where the MBA was done; cities lived/worked in; undergrad institute; notable awards from the education/honours section.
 - `linkedin_behavior` (col 15):
   ```
@@ -76,7 +81,7 @@ You are preparing a pre-read for a Mesa School of Business KAM (Key Account Mana
   ```
 - `gaps`: list of strings, every field you could not fill or verify.
 - `checks`: at most 6 strings, the inconsistencies that matter most for the call (e.g. $ vs ₹ funding mismatch, conflicting dates, LinkedIn title differs from company site, very old latest post, a reported fundraise not yet closed). Skip trivia.
-- `sources`: list of URLs used for company facts.
+- `sources`: return an empty list (the code fills sources from the checked facts).
 
 ## Final pre-read template (col 25)
 
