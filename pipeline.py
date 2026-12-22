@@ -6,8 +6,10 @@
 
 CLI:  .venv\\Scripts\\python pipeline.py <linkedin-url> --kam VJ --date "2026-12-23" --time "5:00 PM"
 """
-import argparse, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
+import argparse, collections, datetime as dt, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlparse
 
 import verify
 
@@ -19,7 +21,10 @@ WORK = HERE / "work"
 TOKEN_FILE = Path(os.environ.get("APIFY_TOKEN_FILE", r"C:\Users\Admin\secrets\apify_token.txt"))
 SETTINGS_FILE = HERE / "settings.json"
 DEFAULT_SETTINGS = {"apify_monthly_budget_usd": 25.0,   # hard stop for NEW companies (total plan budget is $30)
-                    "colleague_search_off_at": 0.8}      # share of budget at which the colleague search is switched off
+                    "colleague_search_off_at": 0.8,      # share of budget at which the colleague search is switched off
+                    "writer_effort": "low"}              # claude --effort for the writing call ("" = CLI default).
+# "low" cut the Hocco writing call from ~103s to ~59s (12.8k -> 7.6k output tokens, mostly less thinking) with the
+# same students, 10 questions, all columns and no new QA issues. Set "medium"/"high" in settings.json to undo.
 
 
 def settings():
@@ -189,6 +194,73 @@ def kb(name):
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
 
 
+# Roster trimming: the roster is ~70% of the writing prompt. Every student stays in the prompt (so Claude can
+# still pick anyone), but only a generous shortlist keeps the full 900-char summary: all students with past
+# write-ups (the ones with metrics, which the guide prefers) plus the top ROSTER_FULL_TOP by text similarity
+# to this PoC. Everyone else gets the first ~ROSTER_SHORT_CHARS of their summary.
+ROSTER_FULL_TOP = 50
+ROSTER_SHORT_CHARS = 450
+_STOPW = set("the and for with from that this into over their have has was were are its our his her she him they them "
+             "who what when where which while about after before also more most such than then been being will would "
+             "could should across including other these those based years year months month company companies team "
+             "teams role roles work worked working led lead built building india indian new using used through within "
+             "ltd pvt private limited".split())
+
+
+def _toks(s):
+    return [w for w in re.findall(r"[a-z][a-z0-9+/&\-]{1,}", (s or "").lower()) if w not in _STOPW and len(w) > 2]
+
+
+def _student_doc(s):
+    return " ".join([s.get("best_fit_sector") or ""] * 3 + [s.get("best_fit_function") or ""] * 3 +
+                    [s.get("sectors") or ""] * 2 + [s.get("functions") or ""] * 2 +
+                    [s.get("highlight") or "", s.get("summary") or ""] + list(s.get("past_writeups") or s.get("writeups") or []))
+
+
+def _poc_doc(bundle):
+    pr = bundle.get("profile") or {}
+    cd = bundle.get("company_dossier") or {}
+    lp = cd.get("linkedin_page") or {}
+    parts = [pr.get("headline") or ""] * 2 + [pr.get("about") or ""]
+    for i, e in enumerate(pr.get("experience") or []):
+        parts += [f"{e.get('title', '')} {e.get('company', '')}"] * (3 if i == 0 else 1) + [(e.get("description") or "")[:300]]
+    parts += [lp.get("industry") or ""] * 3 + [lp.get("tagline") or ""] * 2 + [lp.get("description") or ""] + \
+             [str(lp.get("specialities") or "")] * 2
+    for f in cd.get("facts") or []:
+        if f.get("field") in ("sector", "what_it_does", "scale_metric", "sub_brands"):
+            parts += [str(f.get("value") or "")] * 2
+    return " ".join(parts)
+
+
+def roster_shortlist(students, bundle, top=ROSTER_FULL_TOP):
+    """Names of students who keep their full card (TF-IDF similarity to the PoC + everyone with past write-ups)."""
+    if not bundle:
+        return None
+    docs = [collections.Counter(_toks(_student_doc(s))) for s in students]
+    n = len(docs)
+    df = collections.Counter(w for d in docs for w in d)
+    idf = {w: math.log((n + 1) / (c + 0.5)) for w, c in df.items()}
+    q = {w: (1 + math.log(c)) * idf[w] for w, c in collections.Counter(_toks(_poc_doc(bundle))).items() if w in idf}
+    qn = math.sqrt(sum(v * v for v in q.values())) or 1
+    scores = []
+    for s, d in zip(students, docs):
+        dv = {w: (1 + math.log(c)) * idf[w] for w, c in d.items()}
+        dn = math.sqrt(sum(v * v for v in dv.values())) or 1
+        scores.append(sum(q[w] * dv[w] for w in q if w in dv) / (qn * dn))
+    order = sorted(range(n), key=lambda i: -scores[i])
+    keep = {students[i]["name"] for i in order[:top]}
+    keep |= {s["name"] for s in students if s.get("past_writeups") or s.get("writeups")}
+    return keep
+
+
+def _short_summary(t, n=ROSTER_SHORT_CHARS):
+    if len(t) <= n:
+        return t
+    cut = t[:n]
+    i = cut.rfind(". ")
+    return cut[:i + 1] if i > n // 3 else cut.rstrip() + "…"
+
+
 def student_card(s, exclude_company=""):
     c = {k: s[k] for k in ("name", "yoe", "track", "college", "degree", "functions", "sectors", "highlight",
                            "best_fit_sector", "best_fit_function") if s.get(k)}
@@ -203,13 +275,20 @@ def student_card(s, exclude_company=""):
     return c
 
 
-def knowledge_text(exclude_company="", exclude_poc=""):
+def knowledge_text(exclude_company="", exclude_poc="", bundle=None):
     xc, xp = exclude_company.strip().lower(), exclude_poc.strip().lower()
     std = kb("standard_blocks.json")
     bsl = kb("bsl.json") + [x for x in kb("extra_bsl.json") if "delete me" not in x.get("sector", "")]
     students = kb("students.json") + [x for x in kb("extra_students.json") if "delete me" not in x.get("name", "")]
     cur = kb("curriculum.json")
     ex = kb("examples.json")
+    full = roster_shortlist(students, bundle)
+
+    def card(s):
+        c = student_card(s, xc)
+        if full is not None and s.get("name") not in full and c.get("summary"):
+            c["summary"] = _short_summary(c["summary"])
+        return json.dumps(c, ensure_ascii=False)
     parts = ["## Mesa knowledge base", "### Alum brands (standard text)\n" + std.get("alum_brands", ""),
              "### Named alums at brands\n" + std.get("alum_role_families", ""),
              "### Alum career switches\n" + std.get("alum_backgrounds", ""),
@@ -219,8 +298,7 @@ def knowledge_text(exclude_company="", exclude_poc=""):
              "### BSL companies by sector (copy the matching entry exactly)\n" + json.dumps(
                  [{"sector": b["sector"], "bsl_text": b["bsl_text"]} for b in bsl], ensure_ascii=False, indent=0),
              "### Functional curriculum variants (with the PoCs they were used for)\n" + json.dumps(cur, ensure_ascii=False, indent=0),
-             "### Current student roster (recommend ONLY these students)\n" + "\n".join(
-                 json.dumps(student_card(st_, xc), ensure_ascii=False) for st_ in students)]
+             "### Current student roster (recommend ONLY these students)\n" + "\n".join(card(st_) for st_ in students)]
     exs = []
     for e in ex:
         if (xp and e.get("poc_name", "").strip().lower() == xp) or (xc and e.get("company", "").strip().lower() == xc):
@@ -245,9 +323,9 @@ def build_prompt(bundle, exclude_company="", exclude_poc=""):
     guide = (HERE / "writing_guide.md").read_text(encoding="utf-8")
     return "\n\n".join([
         guide,
-        knowledge_text(exclude_company, exclude_poc),
+        knowledge_text(exclude_company, exclude_poc, bundle),
         f"## Today\n{dt.date.today():%d %b %Y}",
-        "## Data collected for THIS PoC (LinkedIn via Apify + checked company research)\n" + json.dumps(bundle, ensure_ascii=False, indent=1),
+        "## Data collected for THIS PoC (LinkedIn via Apify + checked company research)\n" + json.dumps(bundle, ensure_ascii=False),
         "## Task\nWrite the pre-read from the data above only (no web access in this step). Company facts must come from "
         "`company_dossier.facts` (status verified first; status blocked = usable but add a check) or from the company's "
         "LinkedIn page / leader profiles. Return the JSON object with every key filled as described."])
@@ -263,10 +341,16 @@ def find_claude():
     return shutil.which("claude.exe") or shutil.which("claude") or (str(home) if home.exists() else "claude")
 
 
-def run_claude(prompt, log, schema=None, web=True, label="Claude", timeout=1200):
+def run_claude(prompt, log, schema=None, web=True, label="Claude", timeout=1200, effort=""):
     WORK.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    # --tools limits the built-in tools that are even loaded ("" = none for the writer, which needs no tools;
+    # structured output still works). --strict-mcp-config skips the user's MCP servers and
+    # --disable-slash-commands drops the skills list: together they cut the fixed system-prompt/tool overhead
+    # from ~26-52k tokens to ~4k per call and save a few seconds of start-up.
     cmd = [find_claude(), "-p", "--output-format", "json", "--no-session-persistence",
+           "--tools", "WebSearch,WebFetch" if web else "", "--strict-mcp-config", "--disable-slash-commands",
+           *(["--effort", effort] if effort else []),
            *(["--allowedTools", "WebSearch", "WebFetch"] if web else []),
            "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit", *([] if web else ["WebSearch", "WebFetch"]),
            "--json-schema", json.dumps(schema or output_schema())]
@@ -286,7 +370,10 @@ def run_claude(prompt, log, schema=None, web=True, label="Claude", timeout=1200)
     if not out:
         raise RuntimeError("Claude returned no structured output")
     n_search = sum(int(m.get("webSearchRequests") or 0) for m in (d.get("modelUsage") or {}).values())
-    log(f"  done in {time.time() - t:.0f}s ({n_search} web searches)")
+    u = d.get("usage") or {}
+    n_in = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    log(f"  done in {time.time() - t:.0f}s ({n_search} web searches, prompt {len(prompt):,} chars, "
+        f"{n_in:,} input / {int(u.get('output_tokens') or 0):,} output tokens)")
     return out
 
 
@@ -461,36 +548,106 @@ def company_dossier(cur, log, alum_search=True, refresh=False):
         log(f"Company dossier for {cur.get('company')}: reused (researched {d.get('researched', '?')}; tick 'Refresh' to redo)")
         return d
     d = {"researched": dt.date.today().isoformat(), "company_linkedin": url}
-    if url:
-        log("Apify: company LinkedIn page + founders/CEO profiles...")
-        page = apify("harvestapi~linkedin-company", {"companies": [url]}, 30, log)
-        d["linkedin_page"] = compact_company(page[0]) if page else {}
-        cid = (page[0].get("id") if page else "") or ""
-        try:
-            lead = apify("harvestapi~linkedin-company-employees",
-                         {"profileScraperMode": "Full ($8 per 1k)", "companies": [url], "maxItems": 6,
-                          "jobTitles": ["Founder", "Co-Founder", "Co-founder", "CEO", "Chief Executive Officer",
-                                        "Managing Director", "Chairman"]}, 30, log)
-            d["leaders"] = compact_leaders(lead, cid)
-        except Exception as e:
-            log(f"  leader search failed: {e}")
-            d["leaders"] = []
-        d["colleagues"] = colleague_search(url, log) if alum_search else {"skipped": True}
-    else:
-        d.update(linkedin_page={}, leaders=[], colleagues={"skipped": True})
-    guide = (HERE / "research_guide.md").read_text(encoding="utf-8")
-    known = {"company_name": cur.get("company"), "linkedin_page": d.get("linkedin_page"),
-             "leaders_from_linkedin": [{"name": l["name"], "title": l["title_at_company"],
-                                        "education": [e.get("school") for e in l.get("education", [])]} for l in d["leaders"]]}
-    prompt = f"{guide}\n\n## Today\n{dt.date.today():%d %b %Y}\n\n## What we already know (LinkedIn)\n" + \
-             json.dumps(known, ensure_ascii=False, indent=1) + "\n\n## Task\nResearch this company and return the facts JSON."
-    res = run_claude(prompt, log, schema=research_schema(), web=True, label="Claude: researching the company with sources (1-3 min)")
-    facts = verify.verify_facts(res.get("facts", []), log)
+    pool = ThreadPoolExecutor(max_workers=3)
+    f_coll = None
+    try:
+        if url:
+            # The three Apify calls only need the company URL, so they run at the same time. The colleague
+            # search is not used by the research step, so it keeps running while Claude researches.
+            log("Apify: company LinkedIn page + founders/CEO profiles" + (" + premium-school colleagues" if alum_search else "") + "...")
+            f_page = pool.submit(apify, "harvestapi~linkedin-company", {"companies": [url]}, 30, log)
+            f_lead = pool.submit(apify, "harvestapi~linkedin-company-employees",
+                                 {"profileScraperMode": "Full ($8 per 1k)", "companies": [url], "maxItems": 6,
+                                  "jobTitles": ["Founder", "Co-Founder", "Co-founder", "CEO", "Chief Executive Officer",
+                                                "Managing Director", "Chairman"]}, 30, log)
+            f_coll = pool.submit(colleague_search, url, log) if alum_search else None
+            page = f_page.result()
+            d["linkedin_page"] = compact_company(page[0]) if page else {}
+            cid = (page[0].get("id") if page else "") or ""
+            try:
+                d["leaders"] = compact_leaders(f_lead.result(), cid)
+            except Exception as e:
+                log(f"  leader search failed: {e}")
+                d["leaders"] = []
+        else:
+            d.update(linkedin_page={}, leaders=[], colleagues={"skipped": True})
+        guide = (HERE / "research_guide.md").read_text(encoding="utf-8")
+        known = {"company_name": cur.get("company"), "linkedin_page": d.get("linkedin_page"),
+                 "leaders_from_linkedin": [{"name": l["name"], "title": l["title_at_company"],
+                                            "education": [e.get("school") for e in l.get("education", [])]} for l in d["leaders"]]}
+        prompt = f"{guide}\n\n## Today\n{dt.date.today():%d %b %Y}\n\n## What we already know (LinkedIn)\n" + \
+                 json.dumps(known, ensure_ascii=False, indent=1) + "\n\n## Task\nResearch this company and return the facts JSON."
+        res = run_claude(prompt, log, schema=research_schema(), web=True, label="Claude: researching the company with sources (1-3 min)")
+        t = time.time()
+        prefetch_pages(res.get("facts", []), log)
+        facts = verify.verify_facts(res.get("facts", []), log)
+        log(f"  fact check took {time.time() - t:.0f}s")
+        if url:
+            d["colleagues"] = f_coll.result() if f_coll else {"skipped": True}
+    finally:
+        pool.shutdown(wait=False)
     d.update(facts=facts, not_found=res.get("not_found", []), notes=res.get("notes", []),
              confidence=verify.confidence(facts), sanity=verify.sanity(facts))
     CACHE.mkdir(exist_ok=True)
     f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
     return d
+
+
+# ----------------------------------------------------------------- parallel page fetch for the fact check
+PAGE_WORKERS = 6        # total concurrent page fetches (across different sites)
+PER_DOMAIN = 1          # politeness: one request at a time per site, as before (inc42 answers 429 to bursts)
+RETRY_WAIT = 4          # seconds before one retry of a page that failed (e.g. 429)
+_page_memo = {}         # url -> (time, text or None); lets verify skip URLs that already failed this run
+_page_memo_lock = threading.Lock()
+_orig_page_text = getattr(verify, "page_text", None)
+_orig_page_text = getattr(_orig_page_text, "_wrapped", _orig_page_text)   # safe if this module is reloaded
+
+
+def _memo_page_text(url, *a, **kw):
+    with _page_memo_lock:
+        hit = _page_memo.get(url)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    txt = _orig_page_text(url, *a, **kw)
+    with _page_memo_lock:
+        _page_memo[url] = (time.time(), txt)
+    return txt
+
+
+_memo_page_text._wrapped = _orig_page_text
+if _orig_page_text:
+    verify.page_text = _memo_page_text   # verify.check() looks page_text up at call time
+
+
+def prefetch_pages(facts, log=log_default):
+    """Fetch every source page in parallel (bounded pool, per-domain limit) so verify_facts runs from cache.
+    Each URL is fetched once per run, even if it failed (verify would otherwise retry it per fact)."""
+    if not _orig_page_text:
+        return
+    urls = list(dict.fromkeys((f.get("source_url") or "").strip() for f in facts))
+    urls = [u for u in urls if u.startswith("http") and "linkedin.com" not in urlparse(u).netloc.lower()]
+    if not urls:
+        return
+    sems, lock = {}, threading.Lock()
+
+    def one(u):
+        host = urlparse(u).netloc.lower()
+        with lock:
+            sem = sems.setdefault(host, threading.Semaphore(PER_DOMAIN))
+        with sem:
+            try:
+                if _memo_page_text(u) is None:
+                    time.sleep(RETRY_WAIT)
+                    with _page_memo_lock:
+                        _page_memo.pop(u, None)
+                    _memo_page_text(u)
+            except Exception:
+                pass
+
+    t = time.time()
+    with ThreadPoolExecutor(max_workers=min(PAGE_WORKERS, len(urls))) as ex:
+        list(ex.map(one, urls))
+    log(f"  fetched {len(urls)} source pages in {time.time() - t:.0f}s")
 
 
 def colleague_search(company_url, log):
@@ -525,25 +682,36 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     t0 = time.time()
     cfg = settings()
     budget = float(cfg["apify_monthly_budget_usd"])
-    usage0 = apify_usage()
-    if usage0:
-        log(f"Apify this month: ${usage0['used']:.2f} of ${budget:g} budget")
-        if usage0["used"] >= budget * float(cfg["colleague_search_off_at"]) and alum_search:
-            alum_search = False
-            log(f"  {cfg['colleague_search_off_at']:.0%} of budget used: colleague search switched off to save credit")
-    log("Apify: fetching LinkedIn profile and posts...")
-    prof_raw = apify("harvestapi~linkedin-profile-scraper",
-                     {"profileScraperMode": "Profile details no email ($4 per 1k)", "queries": [url]}, 14, log)
-    if not prof_raw or not prof_raw[0].get("firstName"):
-        raise RuntimeError("Apify could not read that profile (private, wrong link, or out of credit).")
-    prof = compact_profile(prof_raw[0])
-    posts = compact_posts(apify("harvestapi~linkedin-profile-posts", {"targetUrls": [url], "maxPosts": 8}, 7, log), slug_id)
-    cur = next((e for e in prof["experience"] if not e.get("end") or e.get("end") == "Present"), prof["experience"][0] if prof["experience"] else {})
-    if usage0 and usage0["used"] >= budget and not dossier_cached(cur):
-        raise RuntimeError(f"Apify budget reached (${usage0['used']:.2f} of ${budget:g} this month). "
-                           f"PoCs at companies already researched still work; new companies resume on {usage0['cycle_end'] or 'the next cycle'}. "
-                           "Raise the budget in settings.json if needed.")
-    dossier = company_dossier(cur, log, alum_search, refresh_company)
+    # Usage check, profile and posts are independent: run them together. The company dossier only needs the
+    # profile, so it starts as soon as the profile is in, while the posts may still be loading.
+    pool = ThreadPoolExecutor(max_workers=4)
+    try:
+        log("Apify: fetching LinkedIn profile and posts...")
+        f_usage = pool.submit(apify_usage)
+        f_prof = pool.submit(apify, "harvestapi~linkedin-profile-scraper",
+                             {"profileScraperMode": "Profile details no email ($4 per 1k)", "queries": [url]}, 14, log)
+        f_posts = pool.submit(apify, "harvestapi~linkedin-profile-posts", {"targetUrls": [url], "maxPosts": 8}, 7, log)
+        usage0 = f_usage.result()
+        if usage0:
+            log(f"Apify this month: ${usage0['used']:.2f} of ${budget:g} budget")
+            if usage0["used"] >= budget * float(cfg["colleague_search_off_at"]) and alum_search:
+                alum_search = False
+                log(f"  {cfg['colleague_search_off_at']:.0%} of budget used: colleague search switched off to save credit")
+        prof_raw = f_prof.result()
+        if not prof_raw or not prof_raw[0].get("firstName"):
+            raise RuntimeError("Apify could not read that profile (private, wrong link, or out of credit).")
+        prof = compact_profile(prof_raw[0])
+        cur = next((e for e in prof["experience"] if not e.get("end") or e.get("end") == "Present"), prof["experience"][0] if prof["experience"] else {})
+        if usage0 and usage0["used"] >= budget and not dossier_cached(cur):
+            raise RuntimeError(f"Apify budget reached (${usage0['used']:.2f} of ${budget:g} this month). "
+                               f"PoCs at companies already researched still work; new companies resume on {usage0['cycle_end'] or 'the next cycle'}. "
+                               "Raise the budget in settings.json if needed.")
+        f_dossier = pool.submit(company_dossier, cur, log, alum_search, refresh_company)
+        posts = compact_posts(f_posts.result(), slug_id)
+        dossier = f_dossier.result()
+    finally:
+        pool.shutdown(wait=False)
+    log(f"Data collected in {time.time() - t0:.0f}s")
 
     cd = parse_date(chat_date) if chat_date else None
     basics = {"chat_week": fmt_day(cd - dt.timedelta(days=cd.weekday())) if cd else "",
@@ -557,7 +725,7 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
               "premium_school_colleagues": dossier.get("colleagues", {"skipped": True}),
               "company_dossier": dossier_for_writer(dossier)}
     prompt = build_prompt(bundle, basics["company"], prof["name"])
-    out = run_claude(prompt, log, web=False, label="Claude: writing the pre-read (1-2 min)")
+    out = run_claude(prompt, log, web=False, label="Claude: writing the pre-read (1-2 min)", effort=cfg.get("writer_effort") or "")
     row = assemble(basics, out)
     qa = quality_checks(row, out)
     meta = {"generated": dt.datetime.now().strftime("%d %b %Y %H:%M"), "linkedin": url,
@@ -579,7 +747,6 @@ def generate(url, kam="", chat_date="", chat_time="", alum_search=True, log=log_
     OUT.mkdir(exist_ok=True)
     name = f"{dt.date.today():%Y-%m-%d}_{slugify(row['company'])}_{slugify(row['poc_name'])}"
     (OUT / f"{name}.json").write_text(json.dumps({"row": row, "meta": meta, "bundle": bundle}, ensure_ascii=False, indent=1), encoding="utf-8")
-    import render
     render.write_docx(OUT / f"{name}.docx", row, meta)
     (OUT / f"{name}.html").write_text(render.page_html(row, meta), encoding="utf-8")
     try:
