@@ -391,10 +391,12 @@ def fmt_time(s):
 
 def parse_date(s):
     s = (s or "").strip()
+    year = dt.date.today().year
     for f in ("%Y-%m-%d", "%d %B %Y", "%d %b %Y", "%d/%m/%Y", "%d %B", "%d %b"):
         try:
-            d = dt.datetime.strptime(s, f).date()
-            return d.replace(year=dt.date.today().year) if "%Y" not in f else d
+            if "%Y" in f:
+                return dt.datetime.strptime(s, f).date()
+            return dt.datetime.strptime(f"{s} {year}", f + " %Y").date()   # no year-less strptime (3.15, 29 Feb)
         except ValueError:
             pass
     return None
@@ -455,7 +457,15 @@ def slugify(s):
     return re.sub(r"[^A-Za-z0-9]+", "_", s).strip("_")[:60]
 
 
+_XLSX_LOCK = __import__("threading").Lock()
+
+
 def append_xlsx(path, row):
+    with _XLSX_LOCK:          # read-modify-write: two concurrent runs would otherwise drop a row
+        _append_xlsx(path, row)
+
+
+def _append_xlsx(path, row):
     import openpyxl
     from openpyxl.styles import Alignment, Font
     if path.exists():
@@ -472,7 +482,9 @@ def append_xlsx(path, row):
     ws.append([row[k] for k in COLS])
     for c in ws[ws.max_row]:
         c.alignment = Alignment(wrap_text=True, vertical="top")
-    wb.save(path)
+    tmp = path.with_name(path.name + ".tmp")
+    wb.save(tmp)
+    os.replace(tmp, path)
 
 
 
@@ -673,7 +685,7 @@ def dossier_for_writer(d):
 # ----------------------------------------------------------------- main entry
 def normalise_url(u):
     u = u.strip()
-    m = re.search(r"linkedin\.com/in/([^/?#]+)", u)
+    m = re.match(r"^(?:https?://)?(?:[a-z]{2,3}\.|www\.)?linkedin\.com/in/([A-Za-z0-9\-_%]{2,100})/?(?:[/?#].*)?$", u, re.I)
     if not m:
         raise ValueError("Paste a LinkedIn profile link like https://www.linkedin.com/in/<name>/")
     return f"https://www.linkedin.com/in/{m.group(1)}/", m.group(1)

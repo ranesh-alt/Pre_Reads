@@ -83,7 +83,6 @@ class TestEscaping(RenderBase):
         self.assertNotIn("<script>", render.sheet_cell(EVIL))
         self.assertNotIn("<script>", render.rich_html(EVIL))
 
-    @unittest.expectedFailure   # REVIEW.md R1: render.py puts fact source_url / student links in href without a scheme check
     def test_links_only_http(self):
         bad = [h for h in self.parsed.hrefs if not re.match(r"^https?://", h)]
         self.assertEqual(bad, [], "non-http(s) hrefs would run javascript: on click")

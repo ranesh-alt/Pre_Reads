@@ -40,7 +40,6 @@ class TestParsing(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 pipeline.normalise_url(bad)
 
-    @unittest.expectedFailure   # REVIEW.md P3: slug accepts any characters except / ? #
     def test_normalise_url_rejects_odd_slugs(self):
         for bad in ("https://www.linkedin.com/in/<script>/", "https://evil.example/?linkedin.com/in/x\"y"):
             with self.assertRaises(ValueError, msg=bad):
@@ -160,7 +159,6 @@ class TestVerifyFetching(unittest.TestCase):
                                   "quote": "raised Rs 999 crore"})
             self.assertEqual(st, "not_found")
 
-    @unittest.expectedFailure   # REVIEW.md V1: SSRF - verify.page_text fetches private / metadata addresses
     def test_ssrf_private_addresses_not_fetched(self):
         targets = ["http://169.254.169.254/opc/v1/instance/", "http://127.0.0.1:2019/config/", "http://localhost:8770/",
                    "http://10.0.0.5/", "http://[::1]/", "http://0x7f000001/", "http://2130706433/"]

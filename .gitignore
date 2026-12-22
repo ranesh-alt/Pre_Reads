@@ -7,3 +7,10 @@ work/
 data/
 knowledge/
 *.log
+.env
+*.env
+secrets/
+*.pem
+*.key
+users.json
+*.tmp

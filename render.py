@@ -15,6 +15,12 @@ MONEY = re.compile(r"(₹\s?[\d,.]+\s?(?:Cr|L|lakh|K|M|B|crore)?\+?|\$\s?[\d,.]+
                    r"|\b\d+(?:\.\d+)?%\+?|~\d+(?:\.\d+)?\s?(?:years|YOE))")
 URL = re.compile(r"(https?://[^\s)]+)")
 
+
+def safe_href(u):
+    """Only http(s) links are ever emitted (blocks javascript:, data:, file:, UNC paths)."""
+    u = str(u or "").strip()
+    return u if re.match(r"^https?://[^\s]+$", u, re.I) else ""
+
 # research columns grouped like the sheet
 GROUPS = [
     ("Basic Details", [("chat_week", "Chat Week"), ("chat_date", "Chat Date"), ("chat_time", "Chat Time"),
@@ -110,8 +116,8 @@ def blocks(text):
 def _html_runs(line, links=None):
     parts = []
     for t, b, link in segments(line, links):
-        if link:
-            e = f"<a class=stu href='{H.escape(link)}' target=_blank title='Open LinkedIn'>{H.escape(t)}</a>"
+        if safe_href(link):
+            e = f"<a class=stu href='{H.escape(safe_href(link))}' target=_blank rel=noopener title='Open LinkedIn'>{H.escape(t)}</a>"
         else:
             e = URL.sub(lambda m: f"<a href='{m.group(1)}' target=_blank>{m.group(1)}</a>", H.escape(t))
         parts.append(f"<b>{e}</b>" if b else e)
@@ -132,8 +138,8 @@ def sheet_cell(text, links=None):
     """Cell HTML for the Google Sheets paste (bold, student links, line breaks as <br>)."""
     def run(t, b, link):
         e = H.escape(t)
-        if link:
-            e = f"<a href='{H.escape(link)}'>{e}</a>"
+        if safe_href(link):
+            e = f"<a href='{H.escape(safe_href(link))}'>{e}</a>"
         return f"<b>{e}</b>" if b else e
     lines = []
     for line in str(text or "").split("\n"):
@@ -301,7 +307,7 @@ def badges_html(conf):
         c = (conf or {}).get(g)
         if not c:
             continue
-        bg, fg, txt = BADGE[c["level"]]
+        bg, fg, txt = BADGE.get(c.get("level"), BADGE["red"])
         tip = ", ".join(c.get("sources") or []) or "no checked source"
         out.append(f"<span class=conf style='background:{bg};color:{fg}' title='{H.escape(tip)}'>{g}: {txt}</span>")
     return "".join(out)
@@ -331,8 +337,8 @@ def page_html(row, meta, back_link="", logo_src=None):
              f"<span class=chip><i>Call:</i> {e(row.get('chat_date') or '-')} {e(row.get('chat_time') or '')}</span>",
              f"<span class=chip><i>Sector:</i> {e(row.get('sector') or '-')}</span>",
              f"<span class=chip><i>Pitch:</i> {'AI-First' if meta.get('pitch_track') == 'ai' else 'Functional'}</span>"]
-    if meta.get("linkedin"):
-        chips.append(f"<a class=chip href='{e(meta['linkedin'])}' target=_blank>LinkedIn ↗</a>")
+    if safe_href(meta.get("linkedin")):
+        chips.append(f"<a class=chip href='{e(safe_href(meta['linkedin']))}' target=_blank rel=noopener>LinkedIn ↗</a>")
     # summary cards
     cards = []
     for line in str(row.get("summary", "")).split("\n"):
@@ -350,14 +356,16 @@ def page_html(row, meta, back_link="", logo_src=None):
     for gname, cols in GROUPS:
         rows_html = "".join(f"<tr><th>{e(lbl)}</th><td class=rich>{rich_html(row.get(k, ''), links)}</td></tr>" for k, lbl in cols)
         groups.append(f"<details class=grp><summary>{e(gname)}</summary><table class=rc>{rows_html}</table></details>")
-    src = "".join(f"<li><a href='{e(s)}' target=_blank>{e(s)}</a></li>" for s in meta.get("sources", []))
+    src = "".join(f"<li><a href='{e(safe_href(s))}' target=_blank rel=noopener>{e(s)}</a></li>" if safe_href(s) else f"<li>{e(s)}</li>"
+                  for s in meta.get("sources", []))
     facts = meta.get("facts") or []
     order = {"verified": 0, "blocked": 1, "linkedin": 2, "not_found": 3}
     ev_rows = "".join(
         f"<tr><td style='color:{STATUS.get(f.get('status'), ('', '#555', ''))[1]};font-weight:800' title='{e(STATUS.get(f.get('status'), ('', '', ''))[2])}'>"
         f"{STATUS.get(f.get('status'), ('•', '', ''))[0]}</td><td><b>{e(FIELD_LABEL.get(f.get('field'), f.get('field', '')))}</b></td>"
         f"<td{' style=text-decoration:line-through;color:#999' if f.get('status') == 'not_found' else ''}>{e(f.get('value', ''))}</td>"
-        f"<td><a href='{e(f.get('source_url', ''))}' target=_blank>{e(f.get('domain', ''))}</a></td></tr>"
+        + (f"<td><a href='{e(safe_href(f.get('source_url')))}' target=_blank rel=noopener>{e(f.get('domain', ''))}</a></td></tr>"
+           if safe_href(f.get("source_url")) else f"<td>{e(f.get('domain', ''))}</td></tr>")
         for f in sorted(facts, key=lambda x: (order.get(x.get("status"), 9), x.get("field", ""))))
     n_ver = sum(1 for f in facts if f.get("status") == "verified")
     if facts:
@@ -485,8 +493,8 @@ def write_docx(path, row, meta):
 
     def add_runs(p, line, size=None):
         for t, b, link in segments(line, links):
-            if link:
-                add_link(p, t, link, size)
+            if safe_href(link):
+                add_link(p, t, safe_href(link), size)
                 continue
             r = p.add_run(t)
             r.bold = b
@@ -660,8 +668,8 @@ def write_docx(path, row, meta):
             c[1].paragraphs[0].add_run(FIELD_LABEL.get(f.get("field"), f.get("field", ""))).bold = True
             rv = c[2].paragraphs[0].add_run(f.get("value", ""))
             rv.font.strike = f.get("status") == "not_found"
-            if f.get("source_url"):
-                add_link(c[3].paragraphs[0], f.get("domain") or f["source_url"], f["source_url"], 9)
+            if safe_href(f.get("source_url")):
+                add_link(c[3].paragraphs[0], f.get("domain") or f["source_url"], safe_href(f["source_url"]), 9)
             for cell, w in zip(c, (Cm(0.8), Cm(3.4), Cm(9), Cm(4.2))):
                 cell.width = w
     elif meta.get("sources"):

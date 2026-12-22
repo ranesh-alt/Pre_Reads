@@ -3,7 +3,7 @@
 verify_facts(facts) -> facts with status: verified | not_found | blocked | linkedin
 confidence(facts)   -> {field_group: {"level": green|yellow|red, "sources": [...]}}
 """
-import hashlib, html, json, re, time, urllib.request
+import hashlib, html, ipaddress, json, re, socket, time, urllib.error, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -18,13 +18,43 @@ GROUPS = {
 }
 
 
+def public_url(url):
+    """True only for http(s) URLs on ports 80/443 whose host resolves exclusively to public addresses
+    (blocks localhost, 169.254.169.254 cloud metadata, private/VCN ranges, file:// etc.)."""
+    try:
+        u = urlparse(url)
+        if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+            return False
+        if (u.port or (443 if u.scheme == "https" else 80)) not in (80, 443):
+            return False
+        infos = socket.getaddrinfo(u.hostname, None, proto=socket.IPPROTO_TCP)
+    except (ValueError, OSError):
+        return False
+    addrs = {ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos}
+    return bool(addrs) and all(a.is_global and not a.is_multicast for a in addrs)
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not public_url(newurl):
+            raise urllib.error.URLError(f"redirect to non-public address blocked: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SafeRedirect)
+
+
 def page_text(url, ttl_days=14):
     PAGES.mkdir(parents=True, exist_ok=True)
     f = PAGES / (hashlib.sha1(url.encode()).hexdigest()[:16] + ".txt")
     if f.exists() and time.time() - f.stat().st_mtime < ttl_days * 86400:
         return f.read_text(encoding="utf-8")
+    if not public_url(url):
+        return None
     try:
-        r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en"}), timeout=25)
+        r = _OPENER.open(urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en"}), timeout=25)
         raw = r.read(4_000_000).decode("utf-8", "ignore")
     except Exception:
         return None

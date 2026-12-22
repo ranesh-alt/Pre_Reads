@@ -9,7 +9,9 @@ import pipeline
 PORT = int(os.environ.get("PORT", "8770"))
 HOST = os.environ.get("HOST", "127.0.0.1")
 JOBS = {}
-LOCK = threading.Lock()   # one Claude run at a time (Max plan limits)
+MAX_PARALLEL = int(os.environ.get("PREREAD_MAX_PARALLEL", "1"))   # Claude Max plan + Apify: keep 1-2
+MAX_QUEUED = 6                                                     # waiting + running jobs, across all users
+LOCK = threading.BoundedSemaphore(MAX_PARALLEL)
 
 STATIC = Path(__file__).parent / "static"
 STATIC_TYPES = {".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".jpg": "image/jpeg",
@@ -138,7 +140,19 @@ def worker(jid, form):
     job["done"] = True
 
 
+def active_jobs():
+    return sum(1 for j in JOBS.values() if not j["done"])
+
+
+def prune_jobs(keep=200):
+    done = [k for k, j in JOBS.items() if j["done"]]
+    for jid in done[:max(0, len(done) - keep)]:
+        JOBS.pop(jid, None)
+
+
 class H(BaseHTTPRequestHandler):
+    timeout = 60   # slow / idle clients can't hold a thread forever
+
     def send(self, body, ctype="text/html; charset=utf-8", code=200):
         b = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(code)
@@ -163,7 +177,8 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def ip(self):
-        return (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
+        # trust X-Forwarded-For only from Caddy on loopback, and only its right-most entry
+        return auth.client_ip(self.client_address[0], self.headers.get("X-Forwarded-For"))
 
     def user(self):
         if not auth.enabled():
@@ -174,8 +189,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(303)
         self.send_header("Location", to)
         if cookie is not None:
-            secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-            self.send_header("Set-Cookie", f"prs={cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_HOURS * 3600 if cookie else 0}{secure}")
+            secure = auth.cookie_secure(self.headers.get("X-Forwarded-Proto"), self.client_address[0])
+            self.send_header("Set-Cookie", auth.session_cookie(cookie, secure))
         self.end_headers()
 
     def do_GET(self):
@@ -213,13 +228,32 @@ class H(BaseHTTPRequestHandler):
                 return self.send(page)
         if p.startswith("/file/"):
             f = pipeline.OUT / Path(p[6:]).name
-            if f.exists() and f.suffix in (".docx", ".xlsx", ".json"):
-                return self.send(f.read_bytes(), "application/octet-stream")
+            if f.is_file() and f.suffix in (".docx", ".xlsx", ".json"):
+                b = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(f.name))
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                return self.wfile.write(b)
         self.send("Not found", code=404)
 
     def do_POST(self):
-        n = min(int(self.headers.get("Content-Length", 0)), 20000)
-        form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= 20000:
+            if 20000 < n <= 2_000_000:          # drain so the client gets the 413 instead of a reset (Caddy caps bodies at 1 MB anyway)
+                left = n
+                while left > 0:
+                    chunk = self.rfile.read(min(65536, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+            self.close_connection = True
+            return self.send("Bad request", "text/plain", code=413 if n > 20000 else 400)
+        form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode("utf-8", "replace")))
         if self.path == "/login":
             if auth.throttled(self.ip()):
                 return self.send(LOGIN_PAGE.replace("%ERR%", "<div class=err>Too many attempts. Try again in 15 minutes.</div>"), code=429)
@@ -240,8 +274,12 @@ class H(BaseHTTPRequestHandler):
             pipeline.normalise_url(form.get("url", ""))
         except ValueError as e:
             return self.send(json.dumps({"error": str(e)}), "application/json")
-        jid = uuid.uuid4().hex[:12]
-        JOBS[jid] = {"log": [], "done": False, "name": None}
+        if active_jobs() >= MAX_QUEUED:
+            return self.send(json.dumps({"error": "Too many pre-reads queued; try again in a few minutes."}),
+                             "application/json", code=429)
+        prune_jobs()
+        jid = uuid.uuid4().hex   # 128-bit, unguessable
+        JOBS[jid] = {"log": [], "done": False, "name": None, "user": user}
         threading.Thread(target=worker, args=(jid, form), daemon=True).start()
         self.send(json.dumps({"id": jid}), "application/json")
 
